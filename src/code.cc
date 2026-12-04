@@ -456,19 +456,24 @@ object::result code::execute() const
         return OK;
 
 #if defined(FIRMWARE) && defined(__arm__)
-    // Copy the code to a buffer that the garbage collector will not move
-    byte *buffer = (byte *) malloc(len + 8);
-    if (!buffer)
-    {
-        rt.out_of_memory_error();
+    // Run from a copy in RPL memory, so that the C heap stays free for the
+    // stack of the native code. Collect garbage first, then make the copy
+    // the last temporary: new objects (Push*, Evaluate, RCL) go after it
+    // and do not move it. Storing or purging a variable moves it, so native
+    // code must only do that as its very last action (tail call), and so
+    // can a garbage collection if RPL memory runs out while it runs.
+    code_g self = this;
+    rt.gc();
+    code_g copy = rt.make<code>(ID_code, len + 8);
+    if (!copy)
         return ERROR;
-    }
+    byte  *buffer = (byte *) copy->data();
+    data = self->data(&len);
     byte *entry = (byte *) ((uintptr_t(buffer) + 7) & ~uintptr_t(7));
     memcpy(entry, data, len);
     asm volatile("dsb\n\tisb" ::: "memory");
 
     int status = db48x_native_call(native_api_table, entry);
-    free(buffer);
 
     record(code, "Native code returned %d", status);
     if (status)

@@ -97,6 +97,22 @@ get the address of a function for `BLX`, use `ADR Rd, function+1` to set the
 Thumb bit.
 
 
+### Where code runs
+
+When a `Code` object is evaluated, it is copied into a new temporary object
+in RPL memory and runs from there. This leaves the small C heap free for the
+stack of the native code, so programs can be as large as RPL memory allows.
+
+That copy moves if RPL memory is reorganized, which would crash the program.
+Creating objects does not move it: `PushInteger`, `PushText` or `Evaluate`
+with source code such as `'X' RCL` are fine. Storing or purging a variable,
+for example with `Evaluate` of `'X' STO`, does move it. Do this only as the
+very last action of the program, by jumping to `Evaluate` with the original
+return address in `lr` instead of calling it, so that it returns directly to
+DB48X. A garbage collection while the code runs can also move it, but this
+only happens if RPL memory runs out.
+
+
 ### Calling convention
 
 Code follows the standard ARM procedure call standard (AAPCS). It is called
