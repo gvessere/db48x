@@ -143,6 +143,7 @@ TESTS(units,            "Units and conversions");
 TESTS(lists,            "List operations");
 TESTS(sorting,          "Sorting operations");
 TESTS(text,             "Text operations");
+TESTS(native,           "Native code and assembler");
 TESTS(vectors,          "Vectors");
 TESTS(matrices,         "Matrices");
 TESTS(rref,             "REF, RREF, RREFP row echelon");
@@ -286,6 +287,7 @@ int tests::run(uint onlyCurrent)
         numerical_integration();
         symbolic_numerical_integration();
         text_functions();
+        native_code();
         auto_simplification();
         rewrite_engine();
         symbolic_operations();
@@ -8147,6 +8149,81 @@ void tests::sorting_functions()
         .test(CLEAR, "1 \"DEF\" MAX", ENTER).error("Bad argument type");
     step("Max function (symbolic types)")
         .test(CLEAR, "1 \"DEF\" MAX", ENTER).error("Bad argument type");
+}
+
+
+void tests::native_code()
+// ----------------------------------------------------------------------------
+//   Assembler and native code objects
+// ----------------------------------------------------------------------------
+{
+    BEGIN(native);
+
+    step("Assemble a simple function")
+        .test(CLEAR, "\"movs r0, #42; bx lr\" ASM", ENTER)
+        .type(ID_code).expect("Code (4 bytes)");
+    step("Code objects render as hexadecimal for editing")
+        .test(CLEAR, "\"movs r0, #42; bx lr\" ASM ToStr", ENTER)
+        .expect("\"Code 2A207047\"");
+    step("Labels and backward branches")
+        .test(CLEAR, "\"loop: subs r0, #1; bne loop; bx lr\" ASM ToStr", ENTER)
+        .expect("\"Code 0138FDD17047\"");
+    step("Literal pool")
+        .test(CLEAR, "\"ldr r0, =0x12345678; bx lr\" ASM ToStr", ENTER)
+        .expect("\"Code 0048704778563412\"");
+    step("Floating-point instructions")
+        .test(CLEAR, "\"vmov.f32 s0, #1.5; vadd.f32 s0, s0, s0; bx lr\" "
+              "ASM ToStr", ENTER)
+        .expect("\"Code B7EE080A30EE000A7047\"");
+    step("Calling the RPL API with rpl")
+        .test(CLEAR, "\"push {r4, lr}; rpl Depth; pop {r4, pc}\" ASM ToStr",
+              ENTER)
+        .expect("\"Code 10B5D9F804C0E04710BD\"");
+    step("API entries are predefined symbols")
+        .test(CLEAR, "\"ldr r3, [r0, #PushInteger]; blx r3\" ASM ToStr",
+              ENTER)
+        .expect("\"Code 83689847\"");
+    step("Symbols, expressions and IT blocks")
+        .test(CLEAR, "\"N = 3; movs r0, #N*4; it eq; addeq r0, r0, r1; "
+              "bx lr\" ASM ToStr", ENTER)
+        .expect("\"Code 0C2008BF40187047\"");
+    step("Comments")
+        .test(CLEAR, "\"movs r0, #42 // answer; bx lr\" ASM ToStr", ENTER)
+        .expect("\"Code 2A20\"");
+
+    step("Parsing code literals")
+        .test(CLEAR, "{ Code 7047 }", ENTER)
+        .expect("{ Code (2 bytes) }");
+    step("Code literals round-trip through text")
+        .test(CLEAR, "{ code 2a207047 } ToStr", ENTER)
+        .expect("\"{ Code 2A207047 }\"");
+    step("Odd number of hexadecimal digits")
+        .test(CLEAR, "{ Code 123 }", ENTER)
+        .error("Syntax error");
+
+    step("Unknown instruction reports the line")
+        .test(CLEAR, "\"nop; foo r0\" ASM", ENTER)
+        .error("Line 1: Unknown instruction");
+    step("Undefined symbol")
+        .test(CLEAR, "\"b nowhere\" ASM", ENTER)
+        .error("Line 1: Undefined symbol nowhere");
+    step("Immediate out of range")
+        .test(CLEAR, "\"mov r0, #0x12345678\" ASM", ENTER)
+        .error("Line 1: Immediate value cannot be encoded "
+               "(use LDR Rd, =value)");
+    step("Conditional instruction outside IT block")
+        .test(CLEAR, "\"moveq r0, #1\" ASM", ENTER)
+        .error("Line 1: Conditional instruction outside IT block");
+    step("ASM requires text")
+        .test(CLEAR, "42 ASM", ENTER)
+        .error("Bad argument type");
+
+#ifdef SIMULATOR
+    step("Native code cannot run in the simulator")
+        .test(CLEAR, "\"bx lr\" ASM EVAL", ENTER)
+        .error("Native code needs calculator hardware");
+#endif // SIMULATOR
+    test(CLEAR);
 }
 
 

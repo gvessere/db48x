@@ -127,6 +127,7 @@ ERROR(invalid_magic_number,     "Invalid magic number")
 ERROR(incompatible_binary,      "Incompatible binary file")
 ERROR(invalid_object_in_file,   "File contains no valid object")
 ERROR(unable_to_allocate,       "Unable to allocate object")
+ERROR(native_code,              "Native code needs calculator hardware")
 
 FRROR(disk_io_error,            "I/O error",                    DISK_ERR)
 FRROR(disk_assertion_failed,    "FatFS assertion failed",       INT_ERR)

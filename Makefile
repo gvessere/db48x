@@ -154,9 +154,11 @@ SOURCES =							\
 	src/algebraic.cc					\
 	src/arithmetic.cc					\
 	src/array.cc						\
+	src/assembler.cc					\
 	src/bignum.cc						\
 	src/catalog.cc						\
 	src/characters.cc					\
+	src/code.cc						\
 	src/command.cc						\
 	src/comment.cc						\
 	src/compare.cc						\

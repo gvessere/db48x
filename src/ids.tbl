@@ -743,6 +743,7 @@ OP(SetDate, "→Date")
 OP(SetTime, "→Time")
 CMD(Wait)
 CMD(Bytes)
+NAMED(Assemble, "Assemble")             ALIAS(Assemble, "ASM")
 CMD(ScreenCapture)
 CMD(KeyEval)
 CMD(KeyCode)
@@ -1640,6 +1641,8 @@ ID(grob)
 ID(pixmap)                      // 16 BPP
 #endif // CONFIG_COLOR
 ID(bitmap)                      // 1 BPP
+
+ID(code)                        // Native machine code
 
 ID(font)
 ID(dense_font)

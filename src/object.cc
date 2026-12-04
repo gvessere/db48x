@@ -35,6 +35,7 @@
 #include "bignum.h"
 #include "catalog.h"
 #include "characters.h"
+#include "code.h"
 #include "comment.h"
 #include "compare.h"
 #include "complex.h"
@@ -343,6 +344,8 @@ retry:
                 {
                 case 'c':
                     r = CaseStatement::do_parse(p);
+                    if (r == SKIP)
+                        r = code::do_parse(p);
                     break;
                 case 'd':
                     r = DoUntil::do_parse(p);

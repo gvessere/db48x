@@ -60,6 +60,7 @@ spellings.
 * `ASR` (`ArithmeticShiftRight`)
 * `ASRB` (`ArithmeticShiftRightByte`)
 * `ASRC` (`ArithmeticShiftRightCount`)
+* `Assemble` (`ASM`)
 * `atan` (`arctan`, `tan⁻¹`)
 * `atanh` (`tanh⁻¹`)
 * `Attach`

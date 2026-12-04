@@ -111,6 +111,7 @@ struct tests
     void numerical_integration();
     void symbolic_numerical_integration();
     void text_functions();
+    void native_code();
     void auto_simplification();
     void rewrite_engine();
     void symbolic_operations();
