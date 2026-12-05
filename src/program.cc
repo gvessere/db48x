@@ -29,6 +29,7 @@
 #include "program.h"
 
 #include "array.h"
+#include "code.h"
 #include "dmcp.h"
 #include "parser.h"
 #include "settings.h"
@@ -148,6 +149,8 @@ object::result program::run(object_p obj, bool sync)
         return prog->run(sync);
     if (directory_p dir = obj->as<directory>())
         return dir->enter();
+    if (code_p native = obj->as<code>())
+        return native->execute();
     return obj->evaluate();
 }
 

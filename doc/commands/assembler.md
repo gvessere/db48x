@@ -5,8 +5,8 @@ machine language of the calculator. The SwissMicros calculators use an ARM
 Cortex-M processor, so the built-in assembler accepts ARM Thumb-2 assembly
 language, including single-precision floating-point instructions.
 
-Machine code is stored in `Code` objects. Evaluating a `Code` object runs it at
-full processor speed. This is powerful, but there is no safety net: a bug in
+Machine code is stored in `Code` objects. Running a `Code` object, with `EVAL`
+or by calling the variable that holds it, executes it at full processor speed. This is powerful, but there is no safety net: a bug in
 machine code can freeze or reset the calculator, and an infinite loop can only
 be interrupted if the code checks for it. Save your work before experimenting.
 
@@ -32,6 +32,16 @@ For example, the following function returns immediately with a success code:
 The `Code` object is shown on the stack with its size. When edited or converted
 to text, it is written as `Code` followed by the bytes in hexadecimal, which can
 be typed back in.
+
+Like a program, a `Code` object typed on the command line, or found inside a
+program or a state file, is placed on the stack rather than run. This is how a
+state file can define a native program by storing it in a variable:
+
+```rpl
+Code 2A207047 'Answer' STO
+'Answer' RCL
+@ Expecting Code (4 bytes)
+```
 
 Labels make loops and branches easy to write. This countdown loop is three
 instructions on separate lines:

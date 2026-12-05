@@ -149,9 +149,14 @@ RENDER_BODY(code)
 
 EVAL_BODY(code)
 // ----------------------------------------------------------------------------
-//   Evaluating a code object runs it
+//   Like a program, a code object is data while a program is running
 // ----------------------------------------------------------------------------
+//   This keeps code objects on the stack when typed on the command line or
+//   loaded from a state file. `EVAL` or a variable runs them through
+//   `program::run`, which calls `execute()` directly.
 {
+    if (program::running)
+        return rt.push(o) ? OK : ERROR;
     return o->execute();
 }
 

@@ -8197,6 +8197,23 @@ void tests::native_code()
     step("Code literals round-trip through text")
         .test(CLEAR, "{ code 2a207047 } ToStr", ENTER)
         .expect("\"{ Code 2A207047 }\"");
+    step("Code literals on the command line stay on the stack")
+        .test(CLEAR, "Code 2A207047", ENTER)
+        .type(ID_code).expect("Code (4 bytes)");
+    step("Code literals in a program are data, like programs")
+        .test(CLEAR, "« Code 7047 » EVAL", ENTER)
+        .type(ID_code).expect("Code (2 bytes)");
+    step("Code literals can be stored, as in a state file")
+        .test(CLEAR, "Code 2A207047 'NatTst' STO 'NatTst' RCL", ENTER)
+        .type(ID_code).expect("Code (4 bytes)");
+#ifdef SIMULATOR
+    step("Calling a variable runs the code it contains")
+        .test(CLEAR, "NatTst", ENTER)
+        .error("Native code needs calculator hardware");
+#endif // SIMULATOR
+    step("Cleanup")
+        .test(CLEAR, "'NatTst' PURGE", ENTER)
+        .noerror();
     step("Odd number of hexadecimal digits")
         .test(CLEAR, "{ Code 123 }", ENTER)
         .error("Syntax error");
