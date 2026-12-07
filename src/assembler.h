@@ -118,7 +118,8 @@ private:
     struct symbol
     {
         const char *name;
-        uint16_t    length;
+        uint16_t    length  : 15;
+        uint16_t    address : 1; // Label or derived from one, not a constant
         uint16_t    pass;       // Pass where symbol was last defined
         int32_t     value;
     };
@@ -156,6 +157,7 @@ private:
     size_t      pending;            // First literal not yet in a pool
     unsigned    pool;               // Current pool number
     uint32_t    pc;                 // Current address
+    int32_t     slip;               // How far labels moved since last pass
 
     // IT block state
     unsigned    itcount;            // Instructions left in IT block
@@ -171,6 +173,11 @@ private:
     const char *linestart;
     unsigned    lineno;
 
+    // Range errors that may go away once labels settle
+    const char *lateerr;
+    unsigned    lateline;
+    size_t      lateoffset;
+
     // Errors
     bool        errored;
     bool        nospace;
@@ -182,6 +189,7 @@ private:
     // Errors
     bool        fail(const char *message, const char *detail = nullptr);
     bool        failed() const  { return errored; }
+    bool        late(const char *message);
 
     // Passes and lines
     bool        run_pass();
@@ -202,7 +210,8 @@ private:
 
     // Symbols
     symbol     *lookup(const char *name, size_t len);
-    bool        define(const char *name, size_t len, value_t value);
+    bool        define(const char *name, size_t len, value_t value,
+                       bool address);
 
     // Expressions
     bool        expression(value_t &v, int level = 0);

@@ -266,10 +266,11 @@ assembler::assembler(const char *source, size_t length,
       literals(), nliterals(), maxliterals(), prevliterals(),
       wide(), maxstatements(),
       out(), outsize(), maxout(),
-      pass(), changed(), unresolved(), statement(), pending(), pool(), pc(),
+      pass(), changed(), unresolved(), statement(), pending(), pool(), pc(), slip(),
       itcount(), itconds(), itindex(),
       xunknown(), xsymbolic(),
       lp(), le(), linestart(), lineno(),
+      lateerr(), lateline(), lateoffset(),
       errored(), nospace(), errline(), erroffset(), errbuf()
 {}
 
@@ -341,9 +342,36 @@ bool assembler::assemble()
         if (!run_pass())
             return false;
         if (pass >= 2 && !changed && !unresolved)
+        {
+            // Labels are stable: a range error is now a real one
+            if (lateerr)
+            {
+                lineno = lateline;
+                lp = src + lateoffset;
+                return fail(lateerr);
+            }
             return true;
+        }
     }
     return fail("Assembly does not converge");
+}
+
+
+bool assembler::late(const char *message)
+// ----------------------------------------------------------------------------
+//   Note a PC-relative range error, reported only once labels are stable
+// ----------------------------------------------------------------------------
+//   In early passes, a label after this point can still have the address it
+//   had in the previous pass, before earlier instructions grew, so the
+//   distance can look out of range when it is not.
+{
+    if (!lateerr)
+    {
+        lateerr = message;
+        lateline = lineno;
+        lateoffset = lp ? size_t(lp - src) : 0;
+    }
+    return true;
 }
 
 
@@ -389,6 +417,8 @@ bool assembler::run_pass()
     changed = false;
     unresolved = false;
     lineno = 0;
+    lateerr = nullptr;
+    slip = 0;
 
     const char *s = src;
     const char *e = src + srclen;
@@ -473,7 +503,7 @@ bool assembler::statement_line()
         if (match(':'))
         {
             // Label definition
-            if (!define(name, len, pc))
+            if (!define(name, len, pc, true))
                 return false;
             continue;
         }
@@ -482,9 +512,11 @@ bool assembler::statement_line()
             // Symbol assignment, e.g. "count = 10"
             lp++;
             value_t v;
+            xunknown = false;
+            xsymbolic = false;
             if (!expression(v))
                 return false;
-            if (!define(name, len, v))
+            if (!define(name, len, v, xsymbolic))
                 return false;
         }
         else if (*name == '.')
@@ -638,13 +670,16 @@ assembler::symbol *assembler::lookup(const char *name, size_t len)
 }
 
 
-bool assembler::define(const char *name, size_t len, value_t value)
+bool assembler::define(const char *name, size_t len, value_t value,
+                       bool address)
 // ----------------------------------------------------------------------------
 //   Define a symbol for the current pass
 // ----------------------------------------------------------------------------
 {
     if (reg_name(name, len) >= 0 || sreg_name(name, len) >= 0)
         return fail("Register name used as a symbol");
+    if (len >= 0x8000)
+        return fail("Symbol name too long");
     symbol *sym = lookup(name, len);
     if (!sym)
     {
@@ -656,6 +691,7 @@ bool assembler::define(const char *name, size_t len, value_t value)
         sym = symbols + nsymbols++;
         sym->name = name;
         sym->length = len;
+        sym->address = address;
         sym->pass = 0;
         sym->value = int32_t(value);
         changed = true;
@@ -665,9 +701,12 @@ bool assembler::define(const char *name, size_t len, value_t value)
         lp = name;
         return fail("Symbol defined twice");
     }
-    if (sym->value != int32_t(value))
+    if (address && sym->pass)
+        slip = int32_t(value) - sym->value;  // Code before here grew by this
+    if (sym->value != int32_t(value) || sym->address != address)
         changed = true;
     sym->value = int32_t(value);
+    sym->address = address;
     sym->pass = pass;
     return true;
 }
@@ -863,8 +902,15 @@ bool assembler::primary(value_t &v)
         }
         if (symbol *sym = lookup(name, len))
         {
+            // A label not yet reached in this pass has its address from the
+            // previous pass: move it like the labels already reached
             v = sym->value;
-            xsymbolic = true;
+            if (sym->address)
+            {
+                xsymbolic = true;
+                if (sym->pass != pass)
+                    v += slip;
+            }
             return true;
         }
         for (unsigned i = 0; i < NATIVE_API_COUNT; i++)
@@ -1412,7 +1458,7 @@ bool assembler::directive(const char *name, size_t len)
         value_t v;
         if (!immediate(v))
             return false;
-        return define(sym, slen, v);
+        return define(sym, slen, v, xsymbolic);
     }
 
     if (IS("ltorg") || IS("pool"))
@@ -2504,7 +2550,10 @@ bool assembler::op_adr(int width)
     if (nw && rd < 8 && off >= 0 && off <= 1020 && off % 4 == 0)
         return emit16(0xA000 | rd << 8 | unsigned(off >> 2));
     if (off > 4095 || off < -4095)
-        return fail("ADR target out of range");
+    {
+        late("ADR target out of range");
+        off = 0;
+    }
     unsigned h1 = off >= 0 ? 0xF20F : 0xF2AF, h2 = rd << 8;
     put_modimm(h1, h2, unsigned(off >= 0 ? off : -off));
     return emit32(h1, h2);
@@ -2582,7 +2631,7 @@ bool assembler::op_ldst(unsigned size, bool load, bool sign, int width)
             unresolved = true;
             l.address = int32_t(pc_aligned());
         }
-        off = l.address - int64_t(pc_aligned());
+        off = ((l.address + slip + 3) & ~3) - int64_t(pc_aligned());
         goto literal_load;
     }
 
@@ -2600,7 +2649,10 @@ bool assembler::op_ldst(unsigned size, bool load, bool sign, int width)
             off >= 0 && off <= 1020 && off % 4 == 0)
             return emit16(0x4800 | rt << 8 | unsigned(off >> 2));
         if (off > 4095 || off < -4095)
-            return fail("PC-relative load out of range");
+        {
+            late("PC-relative load out of range");
+            off = 0;
+        }
         return emit32(base | (off >= 0 ? 0x80 : 0) | 0xF,
                       rt << 12 | unsigned(off >= 0 ? off : -off));
     }
@@ -2807,7 +2859,11 @@ bool assembler::op_branch(bool link, unsigned cond, int width)
     bool    nw  = width == 1 || (width == 0 && !is_wide());
     int64_t off = xunknown ? 0 : target - int64_t(pc + 4);
     if (off & 1)
-        return fail("Branch target is not halfword-aligned");
+    {
+        late("Branch target is not halfword-aligned");
+        off = 0;
+        nw = false;
+    }
 
     if (!link && cond == 14)
     {
@@ -2819,7 +2875,10 @@ bool assembler::op_branch(bool link, unsigned cond, int width)
         if (nw && off >= -256 && off <= 254)
             return emit16(0xD000 | cond << 8 | (unsigned(off >> 1) & 0xFF));
         if (off < -1048576 || off > 1048574)
-            return fail("Conditional branch out of range");
+        {
+            late("Conditional branch out of range");
+            off = 0;
+        }
         uint32_t o = uint32_t(off);
         unsigned s = (o >> 20) & 1, j1 = (o >> 18) & 1, j2 = (o >> 19) & 1;
         return emit32(0xF000 | s << 10 | cond << 6 | ((o >> 12) & 0x3F),
@@ -2827,7 +2886,10 @@ bool assembler::op_branch(bool link, unsigned cond, int width)
     }
 
     if (off < -16777216 || off > 16777214)
-        return fail("Branch out of range");
+    {
+        late("Branch out of range");
+        off = 0;
+    }
     uint32_t o  = uint32_t(off);
     unsigned s  = (o >> 24) & 1;
     unsigned i1 = (o >> 23) & 1, i2 = (o >> 22) & 1;
@@ -2865,7 +2927,10 @@ bool assembler::op_cbz(bool nz)
         return fail("CBZ/CBNZ requires a low register");
     int64_t off = xunknown ? 0 : target - int64_t(pc + 4);
     if (off < 0 || off > 126 || (off & 1))
-        return fail("CBZ/CBNZ target must be 0-126 bytes forward");
+    {
+        late("CBZ/CBNZ target must be 0-126 bytes forward");
+        off = 0;
+    }
     return emit16((nz ? 0xB900 : 0xB100) | unsigned(off >> 6) << 9 |
                   (unsigned(off >> 1) & 0x1F) << 3 | rn);
 }
@@ -3153,6 +3218,11 @@ bool assembler::op_vldst(bool load)
         if (!load)
             return fail("Cannot store to a PC-relative address");
         off = xunknown ? 0 : target - int64_t(pc_aligned());
+        if (off % 4 || off < -1020 || off > 1020)
+        {
+            late("PC-relative load out of range");
+            off = 0;
+        }
     }
     if (rn == 15 && !load)
         return fail("Cannot store to a PC-relative address");

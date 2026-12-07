@@ -8191,6 +8191,14 @@ void tests::native_code()
         .test(CLEAR, "\"a: b: c: nop; .equ X, 1; .set Y, X+1; Z = Y*2; "
               "ldr r0, =0x12345678; ldr r1, =a+Z; bx lr\" ASM ToStr", ENTER)
         .expect("\"Code 00BF0148014970477856341204000000\"");
+    step("Literal of a constant becomes a move when encodable")
+        .test(CLEAR, "\".equ K, 0x1200; ldr r0, =K; ldr r1, =-K; bx lr\" "
+              "ASM ToStr", ENTER)
+        .expect("\"Code 4FF490500049704700EEFFFF\"");
+    step("Forward CBZ after code that grows between passes")
+        .test(CLEAR, "\"ldr r1, =0x12345670; cbz r0, done; nop; "
+              "done: bx lr; .space 1100; .ltorg\" ASM", ENTER)
+        .expect("Large code (1120 bytes)");
     step("Comments")
         .test(CLEAR, "\"movs r0, #42 // answer; bx lr\" ASM ToStr", ENTER)
         .expect("\"Code 2A20\"");
