@@ -532,45 +532,49 @@ COMMAND_BODY(Assemble)
         return ERROR;
     }
 
+    // Assembly does not allocate objects, so it can use all free memory.
+    // The tables are sized from the source and the output gets the rest.
     text_g src = text_p(top);
     size_t len = 0;
     utf8   s   = src->value(&len);
-    size_t ws  = assembler::workspace(cstring(s), len);
-
-    for (unsigned attempt = 0; attempt < 8; attempt++)
+    size_t need = assembler::tables(cstring(s), len) + 64;
+    rt.gc();
+    size_t ws = rt.available();
+    if (ws < need)
     {
-        byte *work = rt.allocate(ws);
-        if (!work)
+        rt.out_of_memory_error();
+        return ERROR;
+    }
+    byte *work = rt.allocate(ws);
+    if (!work)
+        return ERROR;
+
+    s = src->value(&len);   // The garbage collection may have moved it
+    assembler a(cstring(s), len, work, ws);
+    if (!a.assemble())
+    {
+        rt.free(ws);
+        if (a.out_of_space())
         {
             rt.out_of_memory_error();
             return ERROR;
         }
-
-        // The allocation may have caused a garbage collection
-        s = src->value(&len);
-        assembler a(cstring(s), len, work, ws);
-        if (!a.assemble())
-        {
-            rt.free(ws);
-            if (a.out_of_space())
-            {
-                ws *= 2;
-                continue;
-            }
-            snprintf(native_error_message, sizeof(native_error_message),
-                     "Line %u: %s", a.line(), a.error());
-            rt.error(native_error_message);
-            return ERROR;
-        }
-
-        record(code, "Assembled %u bytes in %u passes", a.size(), 0);
-        gcbytes bytes = a.code();
-        code_g  obj   = rt.make<code>(bytes, a.size());
-        rt.free(ws);
-        if (!obj || !rt.top(obj))
-            return ERROR;
-        return OK;
+        snprintf(native_error_message, sizeof(native_error_message),
+                 "Line %u: %s", a.line(), a.error());
+        rt.error(native_error_message);
+        return ERROR;
     }
-    rt.out_of_memory_error();
-    return ERROR;
+
+    // Keep only the code at the start of the work area, then make the object
+    size_t size = a.size();
+    record(code, "Assembled %u bytes using %u for tables",
+           size, unsigned(a.code() - work));
+    memmove(work, a.code(), size);
+    rt.free(ws - size);
+    gcbytes bytes = work;
+    code_g  obj   = rt.make<code>(bytes, size);
+    rt.free(size);
+    if (!obj || !rt.top(obj))
+        return ERROR;
+    return OK;
 }

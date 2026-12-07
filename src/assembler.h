@@ -104,9 +104,14 @@ struct assembler
     size_t       error_offset() const { return erroffset; }
     bool         out_of_space() const { return nospace; }
 
+    static size_t tables(const char *source, size_t length);
+    // ------------------------------------------------------------------------
+    //   Memory for the tables: the rest of the work area holds the output
+    // ------------------------------------------------------------------------
+
     static size_t workspace(const char *source, size_t length);
     // ------------------------------------------------------------------------
-    //   Recommended work area size for the given source
+    //   Suggested work area size for the given source
     // ------------------------------------------------------------------------
 
 private:

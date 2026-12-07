@@ -169,16 +169,90 @@ static const mnemonic mnemonics[] =
 //
 // ============================================================================
 
-static size_t count_lines(const char *source, size_t length)
+struct source_counts
 // ----------------------------------------------------------------------------
-//   Count lines in the source
+//   Upper bounds for the tables, from a quick scan of the source
 // ----------------------------------------------------------------------------
 {
-    size_t lines = 1;
+    size_t statements;  // Statements, split at newlines and ';'
+    size_t symbols;     // Labels ':', assignments '=', '.equ' and '.set'
+    size_t literals;    // 'ldr Rd, =value' (counted as any '=')
+};
+
+
+static inline char lower_char(char c)
+// ----------------------------------------------------------------------------
+//   Convert ASCII to lowercase
+// ----------------------------------------------------------------------------
+{
+    return (c >= 'A' && c <= 'Z') ? c - 'A' + 'a' : c;
+}
+
+
+static source_counts count_source(const char *src, size_t length)
+// ----------------------------------------------------------------------------
+//   Scan the source the way run_pass splits it, ignoring comments and text
+// ----------------------------------------------------------------------------
+{
+    source_counts n     = { 1, 0, 0 };
+    char          quote = 0;
+    bool          skip  = false;        // In a comment until end of line
     for (size_t i = 0; i < length; i++)
-        if (source[i] == '\n' || source[i] == '\r' || source[i] == ';')
-            lines++;
-    return lines;
+    {
+        char c = src[i];
+        if (c == '\n' || c == '\r')
+        {
+            n.statements++;
+            quote = 0;
+            skip = false;
+            continue;
+        }
+        if (skip)
+            continue;
+        if (quote)
+        {
+            if (c == '\\' && i + 1 < length)
+                i++;
+            else if (c == quote)
+                quote = 0;
+            continue;
+        }
+        switch (c)
+        {
+        case '"':
+        case '\'':
+            quote = c;
+            break;
+        case '@':
+            skip = true;
+            break;
+        case '/':
+            skip = i + 1 < length && src[i + 1] == '/';
+            break;
+        case ';':
+            n.statements++;
+            break;
+        case ':':
+            n.symbols++;
+            break;
+        case '=':
+            n.symbols++;
+            n.literals++;
+            break;
+        case '.':
+            if (i + 3 < length)
+            {
+                char a = lower_char(src[i+1]);
+                char b = lower_char(src[i+2]);
+                char d = lower_char(src[i+3]);
+                if ((a == 'e' && b == 'q' && d == 'u') ||
+                    (a == 's' && b == 'e' && d == 't'))
+                    n.symbols++;
+            }
+            break;
+        }
+    }
+    return n;
 }
 
 
@@ -200,14 +274,24 @@ assembler::assembler(const char *source, size_t length,
 {}
 
 
-size_t assembler::workspace(const char *source, size_t length)
+size_t assembler::tables(const char *source, size_t length)
 // ----------------------------------------------------------------------------
-//   Recommended work area size
+//   Memory needed for the symbol and literal tables (without the output)
 // ----------------------------------------------------------------------------
 {
-    size_t lines = count_lines(source, length);
-    return lines * (2 * sizeof(symbol) + sizeof(literal) + 1)
-        + length + 8 * lines + 256 + 32;
+    source_counts n = count_source(source, length);
+    return n.symbols * sizeof(symbol) + n.literals * sizeof(literal)
+        + (n.statements + 7) / 8 + 3 * sizeof(void *);
+}
+
+
+size_t assembler::workspace(const char *source, size_t length)
+// ----------------------------------------------------------------------------
+//   Suggested work area: tables plus a guess for the output
+// ----------------------------------------------------------------------------
+{
+    source_counts n = count_source(source, length);
+    return tables(source, length) + length + 8 * n.statements + 256;
 }
 
 
@@ -225,13 +309,13 @@ bool assembler::assemble()
 //   Run assembly passes until things settle
 // ----------------------------------------------------------------------------
 {
-    size_t    lines = count_lines(src, srclen);
-    uintptr_t p     = uintptr_t(work);
-    uintptr_t end   = p + worksize;
+    source_counts n   = count_source(src, srclen);
+    uintptr_t     p   = uintptr_t(work);
+    uintptr_t     end = p + worksize;
 
-    maxsymbols    = 2 * lines;
-    maxliterals   = lines;
-    maxstatements = lines;
+    maxsymbols    = n.symbols;
+    maxliterals   = n.literals;
+    maxstatements = n.statements;
 
     p = align_up(p, sizeof(void *));
     symbols = (symbol *) p;
@@ -251,7 +335,7 @@ bool assembler::assemble()
     maxout = end - p;
     memset(wide, 0, (maxstatements + 7) / 8);
 
-    unsigned maxpasses = 2 * lines + 8;
+    unsigned maxpasses = 2 * n.statements + 8;
     for (pass = 1; pass <= maxpasses; pass++)
     {
         if (!run_pass())

@@ -8187,6 +8187,10 @@ void tests::native_code()
         .test(CLEAR, "\"N = 3; movs r0, #N*4; it eq; addeq r0, r0, r1; "
               "bx lr\" ASM ToStr", ENTER)
         .expect("\"Code 0C2008BF40187047\"");
+    step("Several labels, symbols and literals on one line")
+        .test(CLEAR, "\"a: b: c: nop; .equ X, 1; .set Y, X+1; Z = Y*2; "
+              "ldr r0, =0x12345678; ldr r1, =a+Z; bx lr\" ASM ToStr", ENTER)
+        .expect("\"Code 00BF0148014970477856341204000000\"");
     step("Comments")
         .test(CLEAR, "\"movs r0, #42 // answer; bx lr\" ASM ToStr", ENTER)
         .expect("\"Code 2A20\"");
