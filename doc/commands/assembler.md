@@ -58,7 +58,8 @@ Errors are reported with the line number in the source, for example
 
 ### Supported instructions
 
-The assembler supports the Cortex-M4 instruction set used by most programs:
+The assembler supports the Cortex-M4 instruction set used by most programs,
+including the DSP extension:
 
 * Data processing: `MOV`, `MVN`, `ADD`, `ADC`, `SUB`, `SBC`, `RSB`, `NEG`,
   `AND`, `ORR`, `ORN`, `EOR`, `BIC`, `CMP`, `CMN`, `TST`, `TEQ`, `MOVW`, `MOVT`,
@@ -76,6 +77,26 @@ The assembler supports the Cortex-M4 instruction set used by most programs:
 * Floating-point: `VADD`, `VSUB`, `VMUL`, `VNMUL`, `VDIV`, `VMLA`, `VMLS`,
   `VFMA`, `VFMS`, `VABS`, `VNEG`, `VSQRT`, `VMOV`, `VCMP`, `VCMPE`, `VCVT`,
   `VLDR`, `VSTR`, `VPUSH`, `VPOP`, `VMRS`, `VMSR`, all in single precision.
+* DSP extension:
+  * SIMD add and subtract on four bytes or two halfwords: `ADD16`, `SUB16`,
+    `ASX`, `SAX`, `ADD8`, `SUB8`, each with the prefix `S` (signed), `Q`
+    (signed saturating), `SH` (signed halving), `U` (unsigned), `UQ` (unsigned
+    saturating) or `UH` (unsigned halving), for example `SADD16` or `UQSUB8`.
+  * Saturation: `QADD`, `QSUB`, `QDADD`, `QDSUB`, `SSAT`, `USAT`, `SSAT16`,
+    `USAT16`.
+  * Halfword multiplies: `SMULBB`, `SMULBT`, `SMULTB`, `SMULTT`, `SMULWB`,
+    `SMULWT`, `SMLABB`, `SMLABT`, `SMLATB`, `SMLATT`, `SMLAWB`, `SMLAWT`,
+    `SMLALBB`, `SMLALBT`, `SMLALTB`, `SMLALTT`.
+  * Dual multiplies, two products in one instruction: `SMUAD`, `SMUSD`,
+    `SMLAD`, `SMLSD`, `SMLALD`, `SMLSLD`, each also with an `X` suffix that
+    swaps the halfwords of the second operand.
+  * Most significant word multiplies: `SMMUL`, `SMMLA`, `SMMLS`, also with an
+    `R` suffix for rounding. `UMAAL`.
+  * Bytes: `USAD8`, `USADA8`, `SEL`, `SXTB16`, `UXTB16`, and extend-and-add
+    `SXTAB`, `SXTAH`, `SXTAB16`, `UXTAB`, `UXTAH`, `UXTAB16` (with an optional
+    `ROR`).
+  * Packing: `PKHBT` (with an optional `LSL`), `PKHTB` (with an optional
+    `ASR`).
 * Miscellaneous: `NOP`, `BKPT`, `SVC`, `UDF`.
 
 The assembler picks the shortest encoding for each instruction. A `.W` or `.N`

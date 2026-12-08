@@ -80,6 +80,7 @@ enum opcode
     OP_LDM, OP_LDMDB, OP_STM, OP_STMDB, OP_PUSH, OP_POP,
     OP_B, OP_BL, OP_BX, OP_BLX, OP_CBZ, OP_CBNZ,
     OP_NOP, OP_BKPT, OP_SVC, OP_UDF, OP_RPL,
+    OP_DSP,                     // DSP extension, see dsp_ops below
     OP_VADD, OP_VSUB, OP_VMUL, OP_VNMUL, OP_VDIV,
     OP_VMLA, OP_VMLS, OP_VFMA, OP_VFMS,
     OP_VABS, OP_VNEG, OP_VSQRT, OP_VMOV, OP_VCMP, OP_VCMPE, OP_VCVT,
@@ -95,7 +96,135 @@ struct mnemonic
     const char *name;
     uint8_t     op;
     uint8_t     flags;
+    uint8_t     index = 0;      // Entry in dsp_ops for OP_DSP
 };
+
+enum dsp_form
+// ----------------------------------------------------------------------------
+//   Operand shapes of the DSP extension instructions
+// ----------------------------------------------------------------------------
+{
+    DSP_RRR,                    // Rd, Rn, Rm
+    DSP_QRR,                    // Rd, Rm, Rn         (QADD, QSUB, QDADD, QDSUB)
+    DSP_RRRR,                   // Rd, Rn, Rm, Ra
+    DSP_LONG,                   // RdLo, RdHi, Rn, Rm
+    DSP_EXT2,                   // Rd, Rm {, ROR #n}
+    DSP_EXT3,                   // Rd, Rn, Rm {, ROR #n}
+    DSP_PKH,                    // Rd, Rn, Rm {, LSL #n | ASR #n}
+    DSP_SAT,                    // Rd, #sat, Rn {, LSL #n | ASR #n}
+    DSP_SAT16,                  // Rd, #sat, Rn
+};
+
+
+struct dsp_op
+// ----------------------------------------------------------------------------
+//   Encoding of a DSP instruction: both halfwords with all registers zero
+// ----------------------------------------------------------------------------
+{
+    uint16_t    h1, h2;
+    uint8_t     form;
+};
+
+
+static const dsp_op dsp_ops[] =
+// ----------------------------------------------------------------------------
+//   The ARMv7E-M DSP extension, in the order of the mnemonics below
+// ----------------------------------------------------------------------------
+{
+    { 0xFA90, 0xF000, DSP_RRR   },   //  0: sadd16
+    { 0xFAA0, 0xF000, DSP_RRR   },   //  1: sasx
+    { 0xFAE0, 0xF000, DSP_RRR   },   //  2: ssax
+    { 0xFAD0, 0xF000, DSP_RRR   },   //  3: ssub16
+    { 0xFA80, 0xF000, DSP_RRR   },   //  4: sadd8
+    { 0xFAC0, 0xF000, DSP_RRR   },   //  5: ssub8
+    { 0xFA90, 0xF010, DSP_RRR   },   //  6: qadd16
+    { 0xFAA0, 0xF010, DSP_RRR   },   //  7: qasx
+    { 0xFAE0, 0xF010, DSP_RRR   },   //  8: qsax
+    { 0xFAD0, 0xF010, DSP_RRR   },   //  9: qsub16
+    { 0xFA80, 0xF010, DSP_RRR   },   // 10: qadd8
+    { 0xFAC0, 0xF010, DSP_RRR   },   // 11: qsub8
+    { 0xFA90, 0xF020, DSP_RRR   },   // 12: shadd16
+    { 0xFAA0, 0xF020, DSP_RRR   },   // 13: shasx
+    { 0xFAE0, 0xF020, DSP_RRR   },   // 14: shsax
+    { 0xFAD0, 0xF020, DSP_RRR   },   // 15: shsub16
+    { 0xFA80, 0xF020, DSP_RRR   },   // 16: shadd8
+    { 0xFAC0, 0xF020, DSP_RRR   },   // 17: shsub8
+    { 0xFA90, 0xF040, DSP_RRR   },   // 18: uadd16
+    { 0xFAA0, 0xF040, DSP_RRR   },   // 19: uasx
+    { 0xFAE0, 0xF040, DSP_RRR   },   // 20: usax
+    { 0xFAD0, 0xF040, DSP_RRR   },   // 21: usub16
+    { 0xFA80, 0xF040, DSP_RRR   },   // 22: uadd8
+    { 0xFAC0, 0xF040, DSP_RRR   },   // 23: usub8
+    { 0xFA90, 0xF050, DSP_RRR   },   // 24: uqadd16
+    { 0xFAA0, 0xF050, DSP_RRR   },   // 25: uqasx
+    { 0xFAE0, 0xF050, DSP_RRR   },   // 26: uqsax
+    { 0xFAD0, 0xF050, DSP_RRR   },   // 27: uqsub16
+    { 0xFA80, 0xF050, DSP_RRR   },   // 28: uqadd8
+    { 0xFAC0, 0xF050, DSP_RRR   },   // 29: uqsub8
+    { 0xFA90, 0xF060, DSP_RRR   },   // 30: uhadd16
+    { 0xFAA0, 0xF060, DSP_RRR   },   // 31: uhasx
+    { 0xFAE0, 0xF060, DSP_RRR   },   // 32: uhsax
+    { 0xFAD0, 0xF060, DSP_RRR   },   // 33: uhsub16
+    { 0xFA80, 0xF060, DSP_RRR   },   // 34: uhadd8
+    { 0xFAC0, 0xF060, DSP_RRR   },   // 35: uhsub8
+    { 0xFA80, 0xF080, DSP_QRR   },   // 36: qadd
+    { 0xFA80, 0xF0A0, DSP_QRR   },   // 37: qsub
+    { 0xFA80, 0xF090, DSP_QRR   },   // 38: qdadd
+    { 0xFA80, 0xF0B0, DSP_QRR   },   // 39: qdsub
+    { 0xFAA0, 0xF080, DSP_RRR   },   // 40: sel
+    { 0xFB70, 0xF000, DSP_RRR   },   // 41: usad8
+    { 0xFB10, 0xF000, DSP_RRR   },   // 42: smulbb
+    { 0xFB10, 0xF010, DSP_RRR   },   // 43: smulbt
+    { 0xFB10, 0xF020, DSP_RRR   },   // 44: smultb
+    { 0xFB10, 0xF030, DSP_RRR   },   // 45: smultt
+    { 0xFB30, 0xF000, DSP_RRR   },   // 46: smulwb
+    { 0xFB30, 0xF010, DSP_RRR   },   // 47: smulwt
+    { 0xFB20, 0xF000, DSP_RRR   },   // 48: smuad
+    { 0xFB20, 0xF010, DSP_RRR   },   // 49: smuadx
+    { 0xFB40, 0xF000, DSP_RRR   },   // 50: smusd
+    { 0xFB40, 0xF010, DSP_RRR   },   // 51: smusdx
+    { 0xFB50, 0xF000, DSP_RRR   },   // 52: smmul
+    { 0xFB50, 0xF010, DSP_RRR   },   // 53: smmulr
+    { 0xFB70, 0x0000, DSP_RRRR  },   // 54: usada8
+    { 0xFB10, 0x0000, DSP_RRRR  },   // 55: smlabb
+    { 0xFB10, 0x0010, DSP_RRRR  },   // 56: smlabt
+    { 0xFB10, 0x0020, DSP_RRRR  },   // 57: smlatb
+    { 0xFB10, 0x0030, DSP_RRRR  },   // 58: smlatt
+    { 0xFB30, 0x0000, DSP_RRRR  },   // 59: smlawb
+    { 0xFB30, 0x0010, DSP_RRRR  },   // 60: smlawt
+    { 0xFB20, 0x0000, DSP_RRRR  },   // 61: smlad
+    { 0xFB20, 0x0010, DSP_RRRR  },   // 62: smladx
+    { 0xFB40, 0x0000, DSP_RRRR  },   // 63: smlsd
+    { 0xFB40, 0x0010, DSP_RRRR  },   // 64: smlsdx
+    { 0xFB50, 0x0000, DSP_RRRR  },   // 65: smmla
+    { 0xFB50, 0x0010, DSP_RRRR  },   // 66: smmlar
+    { 0xFB60, 0x0000, DSP_RRRR  },   // 67: smmls
+    { 0xFB60, 0x0010, DSP_RRRR  },   // 68: smmlsr
+    { 0xFBC0, 0x0080, DSP_LONG  },   // 69: smlalbb
+    { 0xFBC0, 0x0090, DSP_LONG  },   // 70: smlalbt
+    { 0xFBC0, 0x00A0, DSP_LONG  },   // 71: smlaltb
+    { 0xFBC0, 0x00B0, DSP_LONG  },   // 72: smlaltt
+    { 0xFBC0, 0x00C0, DSP_LONG  },   // 73: smlald
+    { 0xFBC0, 0x00D0, DSP_LONG  },   // 74: smlaldx
+    { 0xFBD0, 0x00C0, DSP_LONG  },   // 75: smlsld
+    { 0xFBD0, 0x00D0, DSP_LONG  },   // 76: smlsldx
+    { 0xFBE0, 0x0060, DSP_LONG  },   // 77: umaal
+    { 0xFA2F, 0xF080, DSP_EXT2  },   // 78: sxtb16
+    { 0xFA3F, 0xF080, DSP_EXT2  },   // 79: uxtb16
+    { 0xFA40, 0xF080, DSP_EXT3  },   // 80: sxtab
+    { 0xFA00, 0xF080, DSP_EXT3  },   // 81: sxtah
+    { 0xFA20, 0xF080, DSP_EXT3  },   // 82: sxtab16
+    { 0xFA50, 0xF080, DSP_EXT3  },   // 83: uxtab
+    { 0xFA10, 0xF080, DSP_EXT3  },   // 84: uxtah
+    { 0xFA30, 0xF080, DSP_EXT3  },   // 85: uxtab16
+    { 0xEAC0, 0x0000, DSP_PKH   },   // 86: pkhbt
+    { 0xEAC0, 0x0020, DSP_PKH   },   // 87: pkhtb
+    { 0xF300, 0x0000, DSP_SAT   },   // 88: ssat
+    { 0xF380, 0x0000, DSP_SAT   },   // 89: usat
+    { 0xF320, 0x0000, DSP_SAT16 },   // 90: ssat16
+    { 0xF3A0, 0x0000, DSP_SAT16 },   // 91: usat16
+};
+
 
 enum { S_OK = 1, NO_IT = 2 };
 
@@ -159,6 +288,38 @@ static const mnemonic mnemonics[] =
     { "vldr",  OP_VLDR,  0 },      { "vstr",  OP_VSTR,  0 },
     { "vpush", OP_VPUSH, 0 },      { "vpop",  OP_VPOP,  0 },
     { "vmrs",  OP_VMRS,  0 },      { "vmsr",  OP_VMSR,  0 },
+    // DSP extension (index into dsp_ops)
+    { "sadd16", OP_DSP, 0, 0 }, { "sasx", OP_DSP, 0, 1 }, { "ssax", OP_DSP, 0, 2 },
+    { "ssub16", OP_DSP, 0, 3 }, { "sadd8", OP_DSP, 0, 4 }, { "ssub8", OP_DSP, 0, 5 },
+    { "qadd16", OP_DSP, 0, 6 }, { "qasx", OP_DSP, 0, 7 }, { "qsax", OP_DSP, 0, 8 },
+    { "qsub16", OP_DSP, 0, 9 }, { "qadd8", OP_DSP, 0, 10 }, { "qsub8", OP_DSP, 0, 11 },
+    { "shadd16", OP_DSP, 0, 12 }, { "shasx", OP_DSP, 0, 13 }, { "shsax", OP_DSP, 0, 14 },
+    { "shsub16", OP_DSP, 0, 15 }, { "shadd8", OP_DSP, 0, 16 }, { "shsub8", OP_DSP, 0, 17 },
+    { "uadd16", OP_DSP, 0, 18 }, { "uasx", OP_DSP, 0, 19 }, { "usax", OP_DSP, 0, 20 },
+    { "usub16", OP_DSP, 0, 21 }, { "uadd8", OP_DSP, 0, 22 }, { "usub8", OP_DSP, 0, 23 },
+    { "uqadd16", OP_DSP, 0, 24 }, { "uqasx", OP_DSP, 0, 25 }, { "uqsax", OP_DSP, 0, 26 },
+    { "uqsub16", OP_DSP, 0, 27 }, { "uqadd8", OP_DSP, 0, 28 }, { "uqsub8", OP_DSP, 0, 29 },
+    { "uhadd16", OP_DSP, 0, 30 }, { "uhasx", OP_DSP, 0, 31 }, { "uhsax", OP_DSP, 0, 32 },
+    { "uhsub16", OP_DSP, 0, 33 }, { "uhadd8", OP_DSP, 0, 34 }, { "uhsub8", OP_DSP, 0, 35 },
+    { "qadd", OP_DSP, 0, 36 }, { "qsub", OP_DSP, 0, 37 }, { "qdadd", OP_DSP, 0, 38 },
+    { "qdsub", OP_DSP, 0, 39 }, { "sel", OP_DSP, 0, 40 }, { "usad8", OP_DSP, 0, 41 },
+    { "smulbb", OP_DSP, 0, 42 }, { "smulbt", OP_DSP, 0, 43 }, { "smultb", OP_DSP, 0, 44 },
+    { "smultt", OP_DSP, 0, 45 }, { "smulwb", OP_DSP, 0, 46 }, { "smulwt", OP_DSP, 0, 47 },
+    { "smuad", OP_DSP, 0, 48 }, { "smuadx", OP_DSP, 0, 49 }, { "smusd", OP_DSP, 0, 50 },
+    { "smusdx", OP_DSP, 0, 51 }, { "smmul", OP_DSP, 0, 52 }, { "smmulr", OP_DSP, 0, 53 },
+    { "usada8", OP_DSP, 0, 54 }, { "smlabb", OP_DSP, 0, 55 }, { "smlabt", OP_DSP, 0, 56 },
+    { "smlatb", OP_DSP, 0, 57 }, { "smlatt", OP_DSP, 0, 58 }, { "smlawb", OP_DSP, 0, 59 },
+    { "smlawt", OP_DSP, 0, 60 }, { "smlad", OP_DSP, 0, 61 }, { "smladx", OP_DSP, 0, 62 },
+    { "smlsd", OP_DSP, 0, 63 }, { "smlsdx", OP_DSP, 0, 64 }, { "smmla", OP_DSP, 0, 65 },
+    { "smmlar", OP_DSP, 0, 66 }, { "smmls", OP_DSP, 0, 67 }, { "smmlsr", OP_DSP, 0, 68 },
+    { "smlalbb", OP_DSP, 0, 69 }, { "smlalbt", OP_DSP, 0, 70 }, { "smlaltb", OP_DSP, 0, 71 },
+    { "smlaltt", OP_DSP, 0, 72 }, { "smlald", OP_DSP, 0, 73 }, { "smlaldx", OP_DSP, 0, 74 },
+    { "smlsld", OP_DSP, 0, 75 }, { "smlsldx", OP_DSP, 0, 76 }, { "umaal", OP_DSP, 0, 77 },
+    { "sxtb16", OP_DSP, 0, 78 }, { "uxtb16", OP_DSP, 0, 79 }, { "sxtab", OP_DSP, 0, 80 },
+    { "sxtah", OP_DSP, 0, 81 }, { "sxtab16", OP_DSP, 0, 82 }, { "uxtab", OP_DSP, 0, 83 },
+    { "uxtah", OP_DSP, 0, 84 }, { "uxtab16", OP_DSP, 0, 85 }, { "pkhbt", OP_DSP, 0, 86 },
+    { "pkhtb", OP_DSP, 0, 87 }, { "ssat", OP_DSP, 0, 88 }, { "usat", OP_DSP, 0, 89 },
+    { "ssat16", OP_DSP, 0, 90 }, { "usat16", OP_DSP, 0, 91 },
 };
 
 
@@ -1749,6 +1910,7 @@ bool assembler::instruction(const char *name, size_t len)
     case OP_SVC: ok = op_imm8(0xDF00, 255);             break;
     case OP_UDF: ok = op_imm8(0xDE00, 255);             break;
     case OP_RPL: ok = op_rpl();                         break;
+    case OP_DSP: ok = op_dsp(best->index);              break;
     case OP_VADD: ok = op_vfp3(0xEE30, 0x0A00, true);   break;
     case OP_VSUB: ok = op_vfp3(0xEE30, 0x0A40, true);   break;
     case OP_VMUL: ok = op_vfp3(0xEE20, 0x0A00, true);   break;
@@ -3018,6 +3180,168 @@ bool assembler::op_rpl()
     }
     lp = s;
     return fail("Unknown RPL function");
+}
+
+
+// ============================================================================
+//
+//   DSP extension (ARMv7E-M)
+//
+// ============================================================================
+
+bool assembler::dsp_reg(unsigned &r)
+// ----------------------------------------------------------------------------
+//   Parse a register for a DSP instruction: SP and PC are not allowed
+// ----------------------------------------------------------------------------
+{
+    const char *start = lp;
+    if (!reg(r))
+        return false;
+    if (r == 13 || r == 15)
+    {
+        lp = start;
+        return fail("SP and PC are not allowed here");
+    }
+    return true;
+}
+
+
+bool assembler::dsp_shift(unsigned &type, unsigned &amount,
+                          bool lsl_ok, bool asr_ok, unsigned asr_max)
+// ----------------------------------------------------------------------------
+//   Optional ", LSL #n" or ", ASR #n" after the last register
+// ----------------------------------------------------------------------------
+{
+    type = 0;
+    amount = 0;
+    if (!match(','))
+        return true;
+    if (lsl_ok && match_word("lsl"))
+        type = 0;
+    else if (asr_ok && match_word("asr"))
+        type = 1;
+    else
+        return fail(lsl_ok && asr_ok ? "Expected LSL or ASR"
+                    : lsl_ok         ? "Expected LSL"
+                                     : "Expected ASR");
+    value_t v;
+    if (!immediate(v))
+        return false;
+    value_t lo = type ? 1 : 0;
+    value_t hi = type ? value_t(asr_max) : 31;
+    if (v < lo || v > hi)
+        return fail("Shift amount out of range");
+    amount = unsigned(v) & 31;          // ASR #32 is encoded as 0
+    return true;
+}
+
+
+bool assembler::op_dsp(unsigned index)
+// ----------------------------------------------------------------------------
+//   SIMD add/subtract, saturation, 16-bit multiplies, packing, extending
+// ----------------------------------------------------------------------------
+{
+    const dsp_op &d  = dsp_ops[index];
+    unsigned      h1 = d.h1;
+    unsigned      h2 = d.h2;
+    unsigned      rd, rn, rm, ra, type, amount;
+    value_t       sat;
+
+    switch (d.form)
+    {
+    case DSP_RRR:
+    case DSP_QRR:
+        if (!dsp_reg(rd) || !expect(',') || !dsp_reg(rn) || !expect(',') ||
+            !dsp_reg(rm))
+            return false;
+        if (d.form == DSP_QRR)
+        {
+            // QADD Rd, Rm, Rn: the second operand is in the Rm field
+            unsigned t = rn;
+            rn = rm;
+            rm = t;
+        }
+        return emit32(h1 | rn, h2 | rd << 8 | rm);
+
+    case DSP_RRRR:
+        if (!dsp_reg(rd) || !expect(',') || !dsp_reg(rn) || !expect(',') ||
+            !dsp_reg(rm) || !expect(',') || !dsp_reg(ra))
+            return false;
+        return emit32(h1 | rn, h2 | ra << 12 | rd << 8 | rm);
+
+    case DSP_LONG:
+        if (!dsp_reg(rd) || !expect(',') || !dsp_reg(ra) || !expect(',') ||
+            !dsp_reg(rn) || !expect(',') || !dsp_reg(rm))
+            return false;
+        if (rd == ra)
+            return fail("RdLo and RdHi must be different");
+        return emit32(h1 | rn, h2 | rd << 12 | ra << 8 | rm);
+
+    case DSP_EXT2:
+    case DSP_EXT3:
+    {
+        if (!dsp_reg(rd) || !expect(','))
+            return false;
+        rn = 0;
+        if (d.form == DSP_EXT3 && (!dsp_reg(rn) || !expect(',')))
+            return false;
+        if (!dsp_reg(rm))
+            return false;
+        unsigned rot = 0;
+        if (match(','))
+        {
+            if (!match_word("ror"))
+                return fail("Expected ROR");
+            value_t v;
+            if (!immediate(v))
+                return false;
+            if (v != 0 && v != 8 && v != 16 && v != 24)
+                return fail("Rotation must be 0, 8, 16 or 24");
+            rot = unsigned(v) / 8;
+        }
+        return emit32(h1 | rn, h2 | rd << 8 | rot << 4 | rm);
+    }
+
+    case DSP_PKH:
+    {
+        bool tb = h2 & 0x20;
+        if (!dsp_reg(rd) || !expect(',') || !dsp_reg(rn) || !expect(',') ||
+            !dsp_reg(rm) || !dsp_shift(type, amount, !tb, tb, 32))
+            return false;
+        if (tb && !type)
+        {
+            // PKHTB without a shift is PKHBT with the operands swapped
+            unsigned t = rn;
+            rn = rm;
+            rm = t;
+            h2 &= ~0x20u;
+        }
+        return emit32(h1 | rn, h2 | (amount >> 2) << 12 | rd << 8 |
+                      (amount & 3) << 6 | rm);
+    }
+
+    case DSP_SAT:
+    case DSP_SAT16:
+    {
+        bool     sign = !(h1 & 0x80);       // SSAT counts from 1, USAT from 0
+        unsigned max  = d.form == DSP_SAT16 ? 16 : 32;
+        if (!dsp_reg(rd) || !expect(',') || !immediate(sat) ||
+            !expect(',') || !dsp_reg(rn))
+            return false;
+        value_t lo = sign ? 1 : 0;
+        value_t hi = sign ? max : max - 1;
+        if (sat < lo || sat > hi)
+            return fail("Saturation bit position out of range");
+        unsigned field = unsigned(sat - lo);
+        type = amount = 0;
+        if (d.form == DSP_SAT && !dsp_shift(type, amount, true, true, 31))
+            return false;
+        return emit32(h1 | type << 5 | rn,
+                      h2 | (amount >> 2) << 12 | rd << 8 |
+                      (amount & 3) << 6 | field);
+    }
+    }
+    return fail("Internal error: unknown DSP form");
 }
 
 

@@ -8175,6 +8175,27 @@ void tests::native_code()
         .test(CLEAR, "\"vmov.f32 s0, #1.5; vadd.f32 s0, s0, s0; bx lr\" "
               "ASM ToStr", ENTER)
         .expect("\"Code B7EE080A30EE000A7047\"");
+    step("DSP dual 16-bit multiply-accumulate")
+        .test(CLEAR, "\"smlad r0, r1, r2, r3; bx lr\" ASM ToStr", ENTER)
+        .expect("\"Code 21FB02307047\"");
+    step("DSP byte unpacking and SIMD saturating add")
+        .test(CLEAR, "\"sxtb16 r0, r1, ror #8; uqadd8 r2, r3, r4; bx lr\" "
+              "ASM ToStr", ENTER)
+        .expect("\"Code 2FFA91F083FA54F27047\"");
+    step("DSP saturation")
+        .test(CLEAR, "\"ssat r0, #8, r1; usat16 r2, #4, r3; bx lr\" "
+              "ASM ToStr", ENTER)
+        .expect("\"Code 01F30700A3F304027047\"");
+    step("DSP packing and long halfword multiply")
+        .test(CLEAR, "\"pkhtb r0, r1, r2, asr #16; "
+              "smlalbt r0, r1, r2, r3\" ASM ToStr", ENTER)
+        .expect("\"Code C1EA2240C2FB9301\"");
+    step("DSP instructions reject SP and PC")
+        .test(CLEAR, "\"smlad r0, sp, r1, r2\" ASM", ENTER)
+        .error("Line 1: SP and PC are not allowed here");
+    step("DSP saturation range")
+        .test(CLEAR, "\"ssat r0, #33, r1\" ASM", ENTER)
+        .error("Line 1: Saturation bit position out of range");
     step("Calling the RPL API with rpl")
         .test(CLEAR, "\"push {r4, lr}; rpl Depth; pop {r4, pc}\" ASM ToStr",
               ENTER)

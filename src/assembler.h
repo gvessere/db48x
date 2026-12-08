@@ -273,6 +273,10 @@ private:
     bool        op_it(const char *pattern, size_t len);
     bool        op_imm8(unsigned base, unsigned max);
     bool        op_rpl();
+    bool        op_dsp(unsigned index);
+    bool        dsp_reg(unsigned &r);
+    bool        dsp_shift(unsigned &type, unsigned &amount,
+                          bool lsl_ok, bool asr_ok, unsigned asr_max);
     bool        op_vfp3(unsigned h1, unsigned h2, bool allow2);
     bool        op_vfp2(unsigned h1, unsigned h2);
     bool        op_vmov();
