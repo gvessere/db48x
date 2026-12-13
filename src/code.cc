@@ -32,6 +32,8 @@
 #include "algebraic.h"
 #include "assembler.h"
 #include "decimal.h"
+#include "file.h"
+#include "files.h"
 #include "hwfp.h"
 #include "integer.h"
 #include "parser.h"
@@ -418,6 +420,236 @@ static int api_interrupted()
 }
 
 
+static byte *native_bytes_at(uint level, size_t offset, size_t len)
+// ----------------------------------------------------------------------------
+//   Address of bytes in the text at a stack level, checked
+// ----------------------------------------------------------------------------
+//   Native code designates its buffers this way, not by address: objects
+//   move when memory is allocated, so the address is only valid until the
+//   next allocation. Callers take it after their own allocations.
+{
+    if (level < 1 || level > rt.depth())
+    {
+        rt.missing_argument_error();
+        return nullptr;
+    }
+    object_p obj = rt.stack(level - 1);
+    if (!obj || obj->type() != object::ID_text)
+    {
+        rt.type_error();
+        return nullptr;
+    }
+    size_t size = 0;
+    utf8   data = text_p(obj)->value(&size);
+    if (offset > size || len > size - offset)
+    {
+        rt.value_error();
+        return nullptr;
+    }
+    return (byte *) data + offset;
+}
+
+
+static bool assemble_at(uint level, size_t offset, size_t len, code_g *out,
+                        char *error, size_t errsize)
+// ----------------------------------------------------------------------------
+//   Assemble source in a text on the stack, into *out if given
+// ----------------------------------------------------------------------------
+//   Assembly does not allocate objects, so it can use all free memory. The
+//   tables are sized from the source and the output gets the rest. With an
+//   error buffer, the error goes there instead of being raised.
+{
+    byte_p src = native_bytes_at(level, offset, len);
+    if (!src)
+        return false;
+    size_t need = assembler::tables(cstring(src), len) + 64;
+    rt.gc();
+    size_t ws = rt.available();
+    if (ws < need)
+    {
+        rt.out_of_memory_error();
+        return false;
+    }
+    byte *work = rt.allocate(ws);
+    if (!work)
+        return false;
+
+    src = native_bytes_at(level, offset, len);  // The collection moved it
+    assembler a(cstring(src), len, work, ws);
+    if (!a.assemble())
+    {
+        rt.free(ws);
+        if (a.out_of_space())
+        {
+            rt.out_of_memory_error();
+            return false;
+        }
+        snprintf(native_error_message, sizeof(native_error_message),
+                 "Line %u: %s", a.line(), a.error());
+        if (error && errsize)
+        {
+            strncpy(error, native_error_message, errsize - 1);
+            error[errsize - 1] = 0;
+        }
+        else
+        {
+            rt.error(native_error_message);
+        }
+        return false;
+    }
+
+    // Keep only the code at the start of the work area, then make the object
+    size_t size = a.size();
+    record(code, "Assembled %u bytes using %u for tables",
+           size, unsigned(a.code() - work));
+    if (!out)
+    {
+        rt.free(ws);
+        return true;
+    }
+    memmove(work, a.code(), size);
+    rt.free(ws - size);
+    gcbytes bytes = work;
+    *out = rt.make<code>(bytes, size);
+    rt.free(size);
+    return *out;
+}
+
+
+static int api_read_file(const char *name, uint32_t level, uint32_t offset,
+                         size_t *len)
+// ----------------------------------------------------------------------------
+//   Read a file of the DATA folder into a text on the stack
+// ----------------------------------------------------------------------------
+//   *len is the room on entry (0 to only get the size), the size of the
+//   file on return. At most the room is read.
+{
+    files_g disk = files::make("data");
+    text_g  base = text::make(name, strlen(name));
+    if (!disk || !base)
+        return 1;
+    text_g path = disk->filename(base);
+    if (!path)
+        return 1;
+    file f(+path, file::READING_BINARY);
+    if (!f.valid())
+    {
+        rt.error(f.error());
+        return 1;
+    }
+    size_t room = *len;
+    size_t size = f.size();
+    *len = size;
+    size_t count = size < room ? size : room;
+    if (!count)
+        return 0;
+    byte *buf = native_bytes_at(level, offset, count);
+    if (!buf)
+        return 1;
+    if (!f.read((char *) buf, count))
+    {
+        rt.error(f.error());
+        return 1;
+    }
+    return 0;
+}
+
+
+static int api_write_file(const char *name, uint32_t level, uint32_t offset,
+                          size_t len)
+// ----------------------------------------------------------------------------
+//   Write bytes of a text on the stack to a file of the DATA folder
+// ----------------------------------------------------------------------------
+{
+    files_g disk = files::make("data");
+    text_g  base = text::make(name, strlen(name));
+    if (!disk || !base)
+        return 1;
+    text_g path = disk->filename(base, true);
+    if (!path)
+        return 1;
+    file f(+path, file::WRITING);
+    if (!f.valid())
+    {
+        rt.error(f.error());
+        return 1;
+    }
+    byte *buf = native_bytes_at(level, offset, len);
+    if (!buf)
+        return 1;
+    if (len && !f.write((const char *) buf, len))
+    {
+        rt.error(f.error());
+        return 1;
+    }
+    return 0;
+}
+
+
+static int api_assemble(uint32_t level, uint32_t offset, size_t len,
+                        char *error)
+// ----------------------------------------------------------------------------
+//   Assemble source in a text on the stack: check it, or push the code
+// ----------------------------------------------------------------------------
+//   With an error buffer (64 bytes), only check: the error goes there.
+//   Without, push the code object, or raise the error as ASM does.
+{
+    code_g obj;
+    if (!assemble_at(level, offset, len, error ? nullptr : &obj, error, 64))
+        return 1;
+    if (!error && !rt.push(+obj))
+        return 1;
+    return 0;
+}
+
+
+static int select_file_chosen(cstring path, cstring name, void *data)
+// ----------------------------------------------------------------------------
+//   File chosen in the selection screen: keep its name, leave the screen
+// ----------------------------------------------------------------------------
+{
+    char *out = (char *) data;
+    strncpy(out, path, 63);
+    out[63] = 0;
+    record(code, "SelectFile chose %s (%s)", path, name);
+    return MRET_EXIT;
+}
+
+
+static int api_select_file(const char *title, const char *dir,
+                           const char *ext, char *name)
+// ----------------------------------------------------------------------------
+//   Let the user choose a file with the system's file selection screen
+// ----------------------------------------------------------------------------
+//   The name (64 bytes) is the file's name if it is in dir, else its path.
+//   Returns 1 if nothing was chosen.
+{
+    char path[64];
+    path[0] = 0;
+    file_selection_screen(title, dir, ext, select_file_chosen, 0, 0, path);
+    if (!path[0])
+        return 1;
+
+    // In dir itself: the name alone (dir without its leading separator)
+    cstring d = dir;
+    while (*d == '/' || *d == '\\')
+        d++;
+    size_t plen = strlen(path);
+    size_t dlen = strlen(d);
+    cstring base = path + plen;
+    while (base > path && base[-1] != '/' && base[-1] != '\\')
+        base--;
+    cstring folder = base > path ? base - 1 : path;
+    bool in_dir = dlen && size_t(folder - path) >= dlen &&
+                  !strncasecmp(folder - dlen, d, dlen) &&
+                  (folder - dlen == path || folder[-dlen - 1] == '/' ||
+                   folder[-dlen - 1] == '\\' || folder[-dlen - 1] == ':');
+    strncpy(name, in_dir ? base : path, 63);
+    name[63] = 0;
+    return 0;
+}
+
+
 #if defined(FIRMWARE) && defined(__arm__)
 
 static const uintptr_t native_api_table[NATIVE_API_COUNT] =
@@ -440,8 +672,12 @@ static const uintptr_t native_api_table[NATIVE_API_COUNT] =
     uintptr_t(api_evaluate),
     uintptr_t(api_error),
     uintptr_t(api_interrupted),
+    uintptr_t(api_read_file),
+    uintptr_t(api_write_file),
+    uintptr_t(api_assemble),
+    uintptr_t(api_select_file),
 };
-static_assert(NATIVE_API_Interrupted == 13 && NATIVE_API_COUNT == 14,
+static_assert(NATIVE_API_SelectFile == 17 && NATIVE_API_COUNT == 18,
               "Native API table out of sync with assembler.h");
 
 
@@ -544,7 +780,9 @@ object::result code::execute() const
         (void *) api_push_float, (void *) api_pop_float,
         (void *) api_push_text, (void *) api_pop_text,
         (void *) api_evaluate, (void *) api_error,
-        (void *) api_interrupted,
+        (void *) api_interrupted, (void *) api_read_file,
+        (void *) api_write_file, (void *) api_assemble,
+        (void *) api_select_file,
     };
     (void) data;
     rt.native_code_error();
@@ -573,50 +811,10 @@ COMMAND_BODY(Assemble)
         rt.type_error();
         return ERROR;
     }
-
-    // Assembly does not allocate objects, so it can use all free memory.
-    // The tables are sized from the source and the output gets the rest.
-    text_g src = text_p(top);
     size_t len = 0;
-    utf8   s   = src->value(&len);
-    size_t need = assembler::tables(cstring(s), len) + 64;
-    rt.gc();
-    size_t ws = rt.available();
-    if (ws < need)
-    {
-        rt.out_of_memory_error();
-        return ERROR;
-    }
-    byte *work = rt.allocate(ws);
-    if (!work)
-        return ERROR;
-
-    s = src->value(&len);   // The garbage collection may have moved it
-    assembler a(cstring(s), len, work, ws);
-    if (!a.assemble())
-    {
-        rt.free(ws);
-        if (a.out_of_space())
-        {
-            rt.out_of_memory_error();
-            return ERROR;
-        }
-        snprintf(native_error_message, sizeof(native_error_message),
-                 "Line %u: %s", a.line(), a.error());
-        rt.error(native_error_message);
-        return ERROR;
-    }
-
-    // Keep only the code at the start of the work area, then make the object
-    size_t size = a.size();
-    record(code, "Assembled %u bytes using %u for tables",
-           size, unsigned(a.code() - work));
-    memmove(work, a.code(), size);
-    rt.free(ws - size);
-    gcbytes bytes = work;
-    code_g  obj   = rt.make<code>(bytes, size);
-    rt.free(size);
-    if (!obj || !rt.top(obj))
+    text_p(top)->value(&len);
+    code_g obj;
+    if (!assemble_at(1, 0, len, &obj, nullptr, 0) || !rt.top(+obj))
         return ERROR;
     return OK;
 }

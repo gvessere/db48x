@@ -69,6 +69,7 @@ struct file
     unicode peek();
     unicode help_section_char();
     uint    position();
+    uint    size();
     uint    find(unicode cp);
     uint    find(unicode cp1, unicode cp2);
     uint    rfind(unicode cp);
@@ -171,6 +172,23 @@ inline uint file::position()
 // ----------------------------------------------------------------------------
 {
     return ftell(data);
+}
+
+
+inline uint file::size()
+// ----------------------------------------------------------------------------
+//   Return the size of the file
+// ----------------------------------------------------------------------------
+{
+#if SIMULATOR
+    long off = ftell(data);
+    fseek(data, 0, SEEK_END);
+    long end = ftell(data);
+    fseek(data, off, SEEK_SET);
+    return end < 0 ? 0 : uint(end);
+#else
+    return f_size(&data);
+#endif
 }
 
 

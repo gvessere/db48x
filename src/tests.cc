@@ -8239,10 +8239,14 @@ void tests::native_code()
     step("Code literals can be stored, as in a state file")
         .test(CLEAR, "Code 2A207047 'NatTst' STO 'NatTst' RCL", ENTER)
         .type(ID_code).expect("Code (4 bytes)");
-#ifdef SIMULATOR
+#if defined(SIMULATOR) && !defined(NATIVE_UNICORN)
     step("Calling a variable runs the code it contains")
         .test(CLEAR, "NatTst", ENTER)
         .error("Native code needs calculator hardware");
+#elif defined(SIMULATOR)
+    step("Calling a variable runs the code it contains")
+        .test(CLEAR, "NatTst", ENTER)
+        .error("Native code error 42");
 #endif // SIMULATOR
     step("Cleanup")
         .test(CLEAR, "'NatTst' PURGE", ENTER)
@@ -8268,10 +8272,64 @@ void tests::native_code()
         .test(CLEAR, "42 ASM", ENTER)
         .error("Bad argument type");
 
-#ifdef SIMULATOR
+#if defined(SIMULATOR) && !defined(NATIVE_UNICORN)
     step("Native code cannot run in the simulator")
         .test(CLEAR, "\"bx lr\" ASM EVAL", ENTER)
         .error("Native code needs calculator hardware");
+#elif defined(SIMULATOR)
+    step("Native code returning 0 succeeds")
+        .test(CLEAR, "\"movs r0, #0; bx lr\" ASM EVAL", ENTER)
+        .noerror();
+    step("Native API version")
+        .test(CLEAR, "\"push {r4, lr}; ldr r0, [r9]; rpl PushInteger; "
+              "pop {r4, pc}\" ASM EVAL", ENTER)
+        .expect("2");
+    step("WriteFile and ReadFile of the DATA folder")
+        .test(CLEAR, "\"xxxxx\" \"Hello\" "
+              "\"push {r4, lr}; sub sp, #16; "
+              "ldr r0, =0x78742E6E; str r0, [sp, #8]; "
+              "movs r0, #0; str r0, [sp, #12]; "
+              "add r0, sp, #8; movs r1, #1; movs r2, #0; movs r3, #5; "
+              "rpl WriteFile; cbnz r0, done; "
+              "movs r3, #3; str r3, [sp]; "
+              "add r0, sp, #8; movs r1, #2; movs r2, #1; mov r3, sp; "
+              "rpl ReadFile; cbnz r0, done; "
+              "ldr r0, [sp]; rpl PushInteger; "
+              "done: add sp, #16; pop {r4, pc}\" ASM EVAL", ENTER)
+        .expect("5")
+        .test("DROP DROP", ENTER)
+        .expect("\"xHelx\"")
+        .test(CLEAR, "\"n.tx\" PURGE", ENTER)
+        .noerror();
+    step("ReadFile of a missing file fails")
+        .test(CLEAR, "\"xxxxx\" "
+              "\"push {r4, lr}; sub sp, #16; "
+              "ldr r0, =0x7A2E7A7A; str r0, [sp, #8]; "
+              "movs r0, #0; str r0, [sp, #12]; "
+              "movs r3, #5; str r3, [sp]; "
+              "add r0, sp, #8; movs r1, #1; movs r2, #0; mov r3, sp; "
+              "rpl ReadFile; add sp, #16; pop {r4, pc}\" ASM EVAL", ENTER)
+        .error("No such file or directory");
+    step("Assemble pushes the code")
+        .test(CLEAR, "\"movs r0, #42; bx lr\" "
+              "\"push {r4, lr}; movs r0, #1; movs r1, #0; movs r2, #19; "
+              "movs r3, #0; rpl Assemble; pop {r4, pc}\" ASM EVAL ToStr",
+              ENTER)
+        .expect("\"Code 2A207047\"");
+    step("Assemble reports errors in a buffer")
+        .test(CLEAR, "\"nop; foo r0\" "
+              "\"push {r4, lr}; sub sp, #64; "
+              "movs r0, #1; movs r1, #0; movs r2, #11; mov r3, sp; "
+              "rpl Assemble; mov r0, sp; movs r1, #0; "
+              "len: ldrb r2, [r0, r1]; cbz r2, end; adds r1, #1; b len; "
+              "end: rpl PushText; add sp, #64; pop {r4, pc}\" ASM EVAL",
+              ENTER)
+        .expect("\"Line 1: Unknown instruction\"");
+    step("Assemble rejects a range outside the text")
+        .test(CLEAR, "\"nop\" "
+              "\"push {r4, lr}; movs r0, #1; movs r1, #0; movs r2, #9; "
+              "movs r3, #0; rpl Assemble; pop {r4, pc}\" ASM EVAL", ENTER)
+        .error("Bad argument value");
 #endif // SIMULATOR
     test(CLEAR);
 }

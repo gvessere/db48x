@@ -19,6 +19,8 @@
 //                  stop        end the native call (error) here
 //                  rkey:N      key N into DB48x's own queue (typed while
 //                              RPL runs: native code reads it too)
+//                  select:F    answer to the next SelectFile (F empty:
+//                              cancelled)
 //                  eval:N      key N into DB48x's queue as the next
 //                              Evaluate starts (typed while it runs)
 //                  post:N      key N into DB48x's queue when the outermost
@@ -63,6 +65,7 @@ static size_t   script_pos;
 static std::vector<int> keyq;
 static std::vector<int> postq;                 // Keys for after the run
 static std::vector<int> evalq;                 // Keys for the next Evaluate
+static std::vector<std::string> selectq;        // Answers for SelectFile
 static int injected;                            // Ours in DB48x's queue
 
 static void inject(int k)
@@ -215,6 +218,11 @@ static bool script_step()
         if (t.rfind("rkey:", 0) == 0)
         {
             inject(atoi(t.c_str() + 5));
+            continue;
+        }
+        if (t.rfind("select:", 0) == 0)
+        {
+            selectq.push_back(t.substr(7));
             continue;
         }
         if (t.rfind("eval:", 0) == 0)
@@ -371,6 +379,11 @@ static void api_hook(uc_engine *uc, uint64_t addr, uint32_t size, void *)
     if (sp & 7)
         fprintf(stderr, "native-sim: API %u called with sp %08x not "
                 "8-byte aligned\n", idx, sp);
+    // On the calculator the API function runs on the same stack: its
+    // frames overwrite what is below sp before it reads its arguments
+    for (uint32_t a = sp - 2048; a < sp; a++)
+        if (byte *h = g2h(a, 1))
+            *h = 0xA5;
     switch (idx)
     {
     case 1: res = api_depth(); break;
@@ -435,6 +448,59 @@ static void api_hook(uc_engine *uc, uint64_t addr, uint32_t size, void *)
         break;
     }
     case 13: res = api_interrupted(); break;
+    case 14:                                        // ReadFile
+    case 15:                                        // WriteFile
+    {
+        uint32_t r2 = reg(uc, UC_ARM_REG_R2);
+        uint32_t r3 = reg(uc, UC_ARM_REG_R3);
+        byte *hn = g2h(r0, 1);
+        if (!hn)
+        {
+            res = 1;
+            break;
+        }
+        std::string name((char *) hn);
+        if (idx == 14)
+        {
+            byte *hl = g2h(r3, 4);
+            uint32_t l32 = 0;
+            memcpy(&l32, hl, 4);
+            size_t len = l32;
+            res = api_read_file(name.c_str(), r1, r2, &len);
+            l32 = uint32_t(len);
+            memcpy(hl, &l32, 4);
+        }
+        else
+        {
+            res = api_write_file(name.c_str(), r1, r2, r3);
+        }
+        break;
+    }
+    case 17:                                        // SelectFile
+    {
+        // The selection screen is a dialog: the script answers it
+        uint32_t r3 = reg(uc, UC_ARM_REG_R3);
+        byte *hn = g2h(r3, 64);
+        res = 1;
+        if (hn && !selectq.empty())
+        {
+            std::string pick = selectq.front();
+            selectq.erase(selectq.begin());
+            snprintf((char *) hn, 64, "%s", pick.c_str());
+            res = pick.empty() ? 1 : 0;
+        }
+        if (trace)
+            fprintf(stderr, "native-sim: SelectFile -> %d\n", res);
+        break;
+    }
+    case 16:                                        // Assemble
+    {
+        uint32_t r2 = reg(uc, UC_ARM_REG_R2);
+        uint32_t r3 = reg(uc, UC_ARM_REG_R3);
+        char *err = r3 ? (char *) g2h(r3, 64) : nullptr;
+        res = api_assemble(r0, r1, r2, err);
+        break;
+    }
     default:
         fprintf(stderr, "native-sim: API %u not emulated\n", idx);
         res = 1;
@@ -485,8 +551,8 @@ static object::result native_sim_execute(const code *self_p,
 
     // API table: word 0 version, then stubs (bx lr) at G_API + 0x100
     uint32_t *table = (uint32_t *) g2h(G_API, 64);
-    table[0] = 1;
-    for (int i = 1; i < 14; i++)
+    table[0] = NATIVE_API_VERSION;
+    for (int i = 1; i < NATIVE_API_COUNT; i++)
     {
         table[i] = (G_API + 0x100 + 4 * i) | 1;
         byte *s = g2h(G_API + 0x100 + 4 * i, 4);
@@ -503,7 +569,7 @@ static object::result native_sim_execute(const code *self_p,
 
     uc_hook h1, h2;
     uc_hook_add(uc, &h1, UC_HOOK_CODE, (void *) api_hook, nullptr,
-                G_API + 0x100, G_API + 0x100 + 4 * 14 - 1);
+                G_API + 0x100, G_API + 0x100 + 4 * NATIVE_API_COUNT - 1);
     uc_hook_add(uc, &h2, UC_HOOK_CODE, (void *) dmcp_hook, nullptr,
                 DMCP, DMCP + 700);
 
@@ -543,6 +609,7 @@ static object::result native_sim_execute(const code *self_p,
             }
             else if (t.rfind("shot:", 0) == 0 || t.rfind("post:", 0) == 0 ||
                      t.rfind("rkey:", 0) == 0 || t.rfind("eval:", 0) == 0 ||
+                     t.rfind("select:", 0) == 0 ||
                      t == "stop")
                 break;
             else
