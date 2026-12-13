@@ -449,6 +449,10 @@ int db48x_native_call(const uintptr_t *api, const void *entry)
 #endif // FIRMWARE && __arm__
 
 
+#if defined(SIMULATOR) && defined(NATIVE_UNICORN)
+#include "native-sim.h"
+#endif
+
 object::result code::execute() const
 // ----------------------------------------------------------------------------
 //   Run the machine code
@@ -492,6 +496,8 @@ object::result code::execute() const
         return ERROR;
     }
     return rt.error() ? ERROR : OK;
+#elif defined(SIMULATOR) && defined(NATIVE_UNICORN)
+    return native_sim_execute(this, data, len);
 #else
     // Keep the API functions referenced on platforms that cannot run them
     static const void *const api[] UNUSED =

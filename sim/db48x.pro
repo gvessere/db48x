@@ -142,6 +142,8 @@ win32:   LIBS += -lsetupapi -lgnurx
 android: LIBS +=
 android: QMAKE_LFLAGS += -Wl,-z,max-page-size=16384
 freebsd: LIBS += -lthr -liconv
+unix:!macx { exists(/usr/include/unicorn/unicorn.h) { LIBS += -lunicorn
+    DEFINES += NATIVE_UNICORN } }
 macx:    LIBS += -framework CoreFoundation -framework IOKit
 macx:    QMAKE_CFLAGS +=
 macx:    LIBS +=

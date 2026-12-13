@@ -359,6 +359,15 @@ int key_remaining()
 }
 
 
+int key_used()
+// ----------------------------------------------------------------------------
+//   Return the number of keys in the buffer (for the native code emulator)
+// ----------------------------------------------------------------------------
+{
+    return keywr - keyrd;
+}
+
+
 int key_pop()
 // ----------------------------------------------------------------------------
 //   Pop and return the oldest key from the buffer

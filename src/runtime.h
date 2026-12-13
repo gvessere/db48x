@@ -1151,6 +1151,12 @@ struct runtime
 #include "errors.tbl"
 
 
+#ifdef SIMULATOR
+public:
+    // For the native code emulator: the memory it must see
+    byte *memory_low()  const { return (byte *) LowMem; }
+    byte *memory_high() const { return (byte *) HighMem; }
+#endif
 protected:
     utf8      Error;        // Error message if any
     utf8      ErrorSave;    // Last error message (for ERRM)
