@@ -341,10 +341,23 @@ static int api_pop_text(char *buffer, size_t *len)
 }
 
 
-static int api_evaluate(const char *source, size_t len)
+// The copy of the innermost native code running, to tell its calls to
+// Evaluate (the code goes on after it) from a tail call (it jumped to
+// Evaluate as its last act, Evaluate returns for it)
+static byte_p native_running_lo = nullptr;
+static byte_p native_running_hi = nullptr;
+
+
+static int evaluate_for_native(const char *source, size_t len, bool tail)
 // ----------------------------------------------------------------------------
-//   Parse and evaluate RPL source code, e.g. "DUP *"
+//   Parse and evaluate RPL source code for native code
 // ----------------------------------------------------------------------------
+//   EXIT while it runs halts it: the rest of it stays on the return stack,
+//   as for a program halted at the top level, and nothing continues it but
+//   the caller's own run loop. For a tail call that is right: the rest runs
+//   next, as if the native code had ended with it. Otherwise the native
+//   code goes on as if all of it had run, and the rest runs later, after
+//   the native code is done: drop the rest, and say it was interrupted.
 {
     program_g cmds = program::parse(utf8(source), len);
     if (!cmds)
@@ -353,8 +366,29 @@ static int api_evaluate(const char *source, size_t len)
             rt.syntax_error();
         return 1;
     }
+    size_t depth = rt.call_depth();
     save<bool> no_halt(program::halted, false);
-    return cmds->run(true) == object::OK ? 0 : 1;
+    object::result result = cmds->run(true);
+    if (program::halted && !tail)
+    {
+        while (rt.run_next(depth))
+            ;
+        program::stepping = 0;
+        rt.interrupted_error();
+        return 1;
+    }
+    return result == object::OK ? 0 : 1;
+}
+
+
+static int api_evaluate(const char *source, size_t len)
+// ----------------------------------------------------------------------------
+//   Parse and evaluate RPL source code, e.g. "DUP *"
+// ----------------------------------------------------------------------------
+{
+    byte_p from = (byte_p) __builtin_return_address(0);
+    bool   tail = from < native_running_lo || from >= native_running_hi;
+    return evaluate_for_native(source, len, tail);
 }
 
 
@@ -482,6 +516,8 @@ object::result code::execute() const
     memcpy(entry, data, len);
     asm volatile("dsb\n\tisb" ::: "memory");
 
+    save<byte_p> lo(native_running_lo, entry);
+    save<byte_p> hi(native_running_hi, entry + len);
     int status = db48x_native_call(native_api_table, entry);
 
     record(code, "Native code returned %d", status);

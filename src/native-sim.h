@@ -19,6 +19,8 @@
 //                  stop        end the native call (error) here
 //                  rkey:N      key N into DB48x's own queue (typed while
 //                              RPL runs: native code reads it too)
+//                  eval:N      key N into DB48x's queue as the next
+//                              Evaluate starts (typed while it runs)
 //                  post:N      key N into DB48x's queue when the outermost
 //                              native call returns
 //                  Keys of a quick burst (no wait of 100 ms or more) that
@@ -60,6 +62,7 @@ static std::vector<std::string> script;
 static size_t   script_pos;
 static std::vector<int> keyq;
 static std::vector<int> postq;                 // Keys for after the run
+static std::vector<int> evalq;                 // Keys for the next Evaluate
 static int injected;                            // Ours in DB48x's queue
 
 static void inject(int k)
@@ -212,6 +215,11 @@ static bool script_step()
         if (t.rfind("rkey:", 0) == 0)
         {
             inject(atoi(t.c_str() + 5));
+            continue;
+        }
+        if (t.rfind("eval:", 0) == 0)
+        {
+            evalq.push_back(atoi(t.c_str() + 5));
             continue;
         }
         if (t.rfind("post:", 0) == 0)
@@ -407,7 +415,11 @@ static void api_hook(uc_engine *uc, uint64_t addr, uint32_t size, void *)
         std::string src((char *) h, r1);
         if (trace)
             fprintf(stderr, "native-sim: Evaluate [%s]\n", src.c_str());
-        res = api_evaluate(src.data(), r1);
+        for (int k : evalq)                     // Typed while it runs
+            inject(k);
+        evalq.clear();
+        bool tail = (reg(uc, UC_ARM_REG_LR) | 1) == (G_RET | 1);
+        res = evaluate_for_native(src.data(), r1, tail);
         if (trace)
             fprintf(stderr, "native-sim:   -> %d %s depth %u\n", res,
                     rt.error() ? (cstring) rt.error() : "",
@@ -530,7 +542,8 @@ static object::result native_sim_execute(const code *self_p,
                     break;
             }
             else if (t.rfind("shot:", 0) == 0 || t.rfind("post:", 0) == 0 ||
-                     t.rfind("rkey:", 0) == 0 || t == "stop")
+                     t.rfind("rkey:", 0) == 0 || t.rfind("eval:", 0) == 0 ||
+                     t == "stop")
                 break;
             else
                 inject(atoi(t.c_str()));
