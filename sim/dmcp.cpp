@@ -402,7 +402,7 @@ int key_tail()
 {
     if (keyrd != keywr)
     {
-        int key = keys[(keyrd + nkeys - 1) % nkeys];
+        int key = keys[(keywr + nkeys - 1) % nkeys];
         return key;
     }
     return -1;
