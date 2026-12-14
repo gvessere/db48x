@@ -51,7 +51,7 @@ SECTIONS
     *(.qspi*)          /* .qspi* sections */
 /* ==== Symbols to QSPI - in direct order === */
     *(.fonts)
-    *(EXCLUDE_FILE(*assembler.cc.o) .rodata._Z*) /* C++ data, not the assembler's */
+    *(.rodata._Z*)      /* C++ data */
     *(.rodata.small*)   /* Small primes table */
 /* ======================== */
     . = ALIGN(8);
