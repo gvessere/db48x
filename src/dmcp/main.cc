@@ -419,35 +419,6 @@ void program_init()
 }
 
 
-static void qspi_cache_enable()
-// ----------------------------------------------------------------------------
-//   Turn on the STM32U5 data cache in front of the memory-mapped QSPI flash
-// ----------------------------------------------------------------------------
-//   On the DM42n, closely spaced byte or half-word reads of QSPI data at
-//   non-sequential addresses sometimes return wrong values, more often on
-//   battery (48 MHz) than on USB (160 MHz). Word reads are reliable. With
-//   DCACHE1 on, QSPI is only read in whole cache lines, and no error was
-//   seen in any access pattern. The QSPI data is read-only, so the cache
-//   cannot go stale. DMCP leaves DCACHE1 off, so we turn it on at start
-//   and check again whenever we wake up.
-{
-#ifndef SIMULATOR
-    volatile uint32_t *cpuid  = (volatile uint32_t *) 0xE000ED00;
-    if (((*cpuid >> 4) & 0xFFF) != 0xD21)       // Only Cortex-M33 (STM32U5)
-        return;
-    volatile uint32_t *dcache = (volatile uint32_t *) 0x40031400;
-    if (dcache[0] & 1)                          // CR.EN: already on
-        return;
-    dcache[0] = 3;                              // CR.EN | CR.CACHEINV
-    while (dcache[1] & 1)                       // SR.BUSYF: invalidating
-    {
-        // Wait for the invalidation to complete
-    }
-    record(main, "Enabled DCACHE1 for QSPI reads");
-#endif // SIMULATOR
-}
-
-
 void power_check(bool running, bool showimage)
 // ----------------------------------------------------------------------------
 //   Check power state, keep looping until it's safe to run
@@ -554,9 +525,6 @@ void power_check(bool running, bool showimage)
     // Well, we are woken-up
     SET_ST(STAT_RUNNING);
 
-    // DMCP may reset the clocks and caches when the power state changes
-    qspi_cache_enable();
-
     // Get up from OFF state
     if (ST(STAT_OFF))
     {
@@ -614,7 +582,6 @@ extern "C" void program_main()
 #endif
 
     // Initialization
-    qspi_cache_enable();
     program_init();
 #if SIMULATOR && !WASM
     rplcmds.process_commands();
