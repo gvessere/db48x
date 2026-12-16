@@ -8283,7 +8283,11 @@ void tests::native_code()
     step("Native API version")
         .test(CLEAR, "\"push {r4, lr}; ldr r0, [r9]; rpl PushInteger; "
               "pop {r4, pc}\" ASM EVAL", ENTER)
-        .expect("2");
+        .expect("3");
+    step("SelectNewFile is API entry 18")
+        .test(CLEAR, "\"ldr r3, [r0, #SelectNewFile]; blx r3\" ASM ToStr",
+              ENTER)
+        .expect("\"Code 836C9847\"");
     step("WriteFile and ReadFile of the DATA folder")
         .test(CLEAR, "\"xxxxx\" \"Hello\" "
               "\"push {r4, lr}; sub sp, #16; "

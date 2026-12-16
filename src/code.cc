@@ -616,19 +616,31 @@ static int select_file_chosen(cstring path, cstring name, void *data)
 }
 
 
-static int api_select_file(const char *title, const char *dir,
-                           const char *ext, char *name)
+static int select_file(const char *title, const char *dir,
+                       const char *ext, char *name, bool new_file)
 // ----------------------------------------------------------------------------
 //   Let the user choose a file with the system's file selection screen
 // ----------------------------------------------------------------------------
 //   The name (64 bytes) is the file's name if it is in dir, else its path.
-//   Returns 1 if nothing was chosen.
+//   Returns 1 if nothing was chosen. With new_file, the screen also offers
+//   to name a new file; without an extension, it gets ext.
 {
     char path[64];
     path[0] = 0;
-    file_selection_screen(title, dir, ext, select_file_chosen, 0, 0, path);
+    file_selection_screen(title, dir, ext, select_file_chosen,
+                          new_file, 0, path);
     if (!path[0])
         return 1;
+    if (new_file && ext && *ext)
+    {
+        cstring dot = strrchr(path, '.');
+        cstring sep = strrchr(path, '/');
+        if (!dot || (sep && dot < sep))
+        {
+            size_t plen = strlen(path);
+            snprintf(path + plen, sizeof(path) - plen, "%s", ext);
+        }
+    }
 
     // In dir itself: the name alone (dir without its leading separator)
     cstring d = dir;
@@ -647,6 +659,26 @@ static int api_select_file(const char *title, const char *dir,
     strncpy(name, in_dir ? base : path, 63);
     name[63] = 0;
     return 0;
+}
+
+
+static int api_select_file(const char *title, const char *dir,
+                           const char *ext, char *name)
+// ----------------------------------------------------------------------------
+//   Choose an existing file
+// ----------------------------------------------------------------------------
+{
+    return select_file(title, dir, ext, name, false);
+}
+
+
+static int api_select_new_file(const char *title, const char *dir,
+                               const char *ext, char *name)
+// ----------------------------------------------------------------------------
+//   Choose a file, or name a new one
+// ----------------------------------------------------------------------------
+{
+    return select_file(title, dir, ext, name, true);
 }
 
 
@@ -676,8 +708,9 @@ static const uintptr_t native_api_table[NATIVE_API_COUNT] =
     uintptr_t(api_write_file),
     uintptr_t(api_assemble),
     uintptr_t(api_select_file),
+    uintptr_t(api_select_new_file),
 };
-static_assert(NATIVE_API_SelectFile == 17 && NATIVE_API_COUNT == 18,
+static_assert(NATIVE_API_SelectNewFile == 18 && NATIVE_API_COUNT == 19,
               "Native API table out of sync with assembler.h");
 
 
@@ -782,7 +815,7 @@ object::result code::execute() const
         (void *) api_evaluate, (void *) api_error,
         (void *) api_interrupted, (void *) api_read_file,
         (void *) api_write_file, (void *) api_assemble,
-        (void *) api_select_file,
+        (void *) api_select_file, (void *) api_select_new_file,
     };
     (void) data;
     rt.native_code_error();

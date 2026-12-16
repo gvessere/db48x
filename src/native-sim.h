@@ -477,8 +477,10 @@ static void api_hook(uc_engine *uc, uint64_t addr, uint32_t size, void *)
         break;
     }
     case 17:                                        // SelectFile
+    case 18:                                        // SelectNewFile
     {
-        // The selection screen is a dialog: the script answers it
+        // The selection screen is a dialog: the script answers it (for
+        // SelectNewFile, a name without extension gets ext, as typed)
         uint32_t r3 = reg(uc, UC_ARM_REG_R3);
         byte *hn = g2h(r3, 64);
         res = 1;
@@ -486,6 +488,13 @@ static void api_hook(uc_engine *uc, uint64_t addr, uint32_t size, void *)
         {
             std::string pick = selectq.front();
             selectq.erase(selectq.begin());
+            if (idx == 18 && !pick.empty() &&
+                pick.find('.') == std::string::npos)
+            {
+                byte *he = g2h(reg(uc, UC_ARM_REG_R2), 8);
+                if (he)
+                    pick += std::string((const char *) he);
+            }
             snprintf((char *) hn, 64, "%s", pick.c_str());
             res = pick.empty() ? 1 : 0;
         }
