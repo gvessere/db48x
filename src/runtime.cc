@@ -485,8 +485,16 @@ size_t runtime::gc()
                          first, last, Stack, XLibs);
 #endif // SIMULATOR
 
+    // Roots: from the stack to the call stack, then the return entries in
+    // use. Between CallStack and Returns lies the unused reserve of the
+    // return stack, holding entries of calls that already returned: they
+    // must not keep objects alive (native code runs from a copy made after
+    // a collection, and objects that only stale entries kept would die
+    // below it, so that the next collection moves the running code)
     object_p *firstobjptr = Stack;
-    object_p *lastobjptr = HighMem;
+    object_p *lastobjptr  = CallStack;
+    object_p *firstret    = Returns;
+    object_p *lastret     = HighMem;
 
     for (object_p obj = first; obj < last; obj = next)
     {
@@ -500,6 +508,13 @@ size_t runtime::gc()
             if (found)
                 record(gc_details, "Found %p at stack level %u",
                        obj, s - firstobjptr);
+        }
+        for (object_p *s = firstret; s < lastret && !found; s++)
+        {
+            found = *s >= obj && *s < next;
+            if (found)
+                record(gc_details, "Found %p at return level %u",
+                       obj, s - firstret);
         }
         if (!found)
         {
