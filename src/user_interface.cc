@@ -1530,6 +1530,17 @@ bool user_interface::freeze(uint flags)
 }
 
 
+void user_interface::unfreeze()
+// ----------------------------------------------------------------------------
+//   Release all frozen areas
+// ----------------------------------------------------------------------------
+{
+    freezeHeader = false;
+    freezeStack  = false;
+    freezeMenu   = false;
+}
+
+
 void user_interface::draw_start(bool forceRedraw, uint refresh)
 // ----------------------------------------------------------------------------
 //   Start a drawing cycle

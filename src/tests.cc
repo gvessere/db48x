@@ -17361,6 +17361,18 @@ void tests::graphic_commands()
     step("Cleanup environment")
         .test(("'PPAR' PGALL {} CLIP"), ENTER);
 
+    step("Freeze in a program: the header and menu stay frozen after it")
+        .test(CLEAR, "« 5 FREEZE 42 » EVAL", ENTER)
+        .noerror().expect("42")
+        .check(ui.frozen());
+    step("0 Freeze releases everything")
+        .test(CLEAR, "« 7 FREEZE 0 FREEZE 42 » EVAL", ENTER)
+        .noerror().expect("42")
+        .check(!ui.frozen());
+    step("0 Freeze with nothing frozen")
+        .test(CLEAR, "0 FREEZE", ENTER).noerror()
+        .check(!ui.frozen());
+
     step("Extract graphic element")
         .test(CLEAR, "123 0", ID_ObjectMenu, ID_ToGrob, EXIT)
         .image_noheader("num-grob")

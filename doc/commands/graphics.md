@@ -42,6 +42,21 @@ contain a based number.
 
 Clear the LCD display, and block updates of the header or menu areas.
 
+## Freeze
+
+Freeze parts of the display, so that they keep what a program drew there
+once it ends: `1` freezes the header, `2` the stack area and `4` the menu,
+and their sums freeze several. The stack area is released by the next key,
+the header and menu when a command line is entered.
+
+As a DB48X extension, `0 FREEZE` releases all three at once and redraws the
+whole display. A program that drew on the screen itself, for example native
+code, uses it to give the display back when it ends:
+
+```rpl
+0 FREEZE
+```
+
 ## BlankGraphic
 
 Create a blank graphic object with the specified dimensions.

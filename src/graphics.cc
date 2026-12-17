@@ -2151,15 +2151,26 @@ COMMAND_BODY(CurrentClip)
 
 COMMAND_BODY(Freeze)
 // ----------------------------------------------------------------------------
-//   Set the freeze flags
+//   Set the freeze flags, or with 0 release them and redraw everything
 // ----------------------------------------------------------------------------
+//   0 FREEZE is a DB48X extension: nothing else lets a program release the
+//   header and menu, and native code that drew on the screen itself needs
+//   the whole display redrawn, since nothing marks what it drew over.
 {
     if (object_p top = rt.pop())
     {
         uint flags = top->as_uint32(0, true);
         if (!rt.error())
+        {
+            if (!flags)
+            {
+                ui.unfreeze();
+                redraw_lcd(true);
+                return OK;
+            }
             if (ui.freeze(flags))
                 return OK;
+        }
     }
     return ERROR;
 }

@@ -118,6 +118,11 @@ struct user_interface
     utf8        label_for_function_key(size_t *sz = nullptr);
 
     bool        freeze(uint flags);
+    void        unfreeze();
+    bool        frozen() const
+    {
+        return freezeHeader || freezeStack || freezeMenu;
+    }
 
     void        draw_start(bool force, uint refresh = ~0U);
     void        draw_refresh(uint delay);
