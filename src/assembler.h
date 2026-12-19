@@ -45,7 +45,7 @@
 //   are AAPCS functions. The `rpl Name` pseudo-instruction calls entry
 //   `Name` through r9, so code that uses it must keep r9 intact.
 
-#define NATIVE_API_VERSION      3
+#define NATIVE_API_VERSION      4
 
 #define NATIVE_API(ENTRY)                                               \
     ENTRY(Version)          /* Word: API version                     */ \
@@ -66,7 +66,8 @@
     ENTRY(WriteFile)        /* int  WriteFile(name, level, off, len) */ \
     ENTRY(Assemble)         /* int  Assemble(level, off, len, err)   */ \
     ENTRY(SelectFile)       /* int  SelectFile(title, dir, ext, nm)  */ \
-    ENTRY(SelectNewFile)    /* int  SelectNewFile(title, dir, ext, nm) */
+    ENTRY(SelectNewFile)    /* int  SelectNewFile(title, dir, ext, nm) */ \
+    ENTRY(ReadFileAt)       /* int  ReadFileAt(name, level, off, args) */
 
 enum native_api_index
 // ----------------------------------------------------------------------------

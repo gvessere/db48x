@@ -516,13 +516,13 @@ static bool assemble_at(uint level, size_t offset, size_t len, code_g *out,
 }
 
 
-static int api_read_file(const char *name, uint32_t level, uint32_t offset,
-                         size_t *len)
+static int read_file(const char *name, uint32_t level, uint32_t offset,
+                     size_t *len, size_t from)
 // ----------------------------------------------------------------------------
-//   Read a file of the DATA folder into a text on the stack
+//   Read a file of the DATA folder from byte from into a text on the stack
 // ----------------------------------------------------------------------------
 //   *len is the room on entry (0 to only get the size), the size of the
-//   file on return. At most the room is read.
+//   file on return. At most the room is read, less near the file's end.
 {
     files_g disk = files::make("data");
     text_g  base = text::make(name, strlen(name));
@@ -540,18 +540,46 @@ static int api_read_file(const char *name, uint32_t level, uint32_t offset,
     size_t room = *len;
     size_t size = f.size();
     *len = size;
-    size_t count = size < room ? size : room;
+    size_t left = from < size ? size - from : 0;
+    size_t count = left < room ? left : room;
     if (!count)
         return 0;
     byte *buf = native_bytes_at(level, offset, count);
     if (!buf)
         return 1;
+    if (from)
+        f.seek(from);
     if (!f.read((char *) buf, count))
     {
         rt.error(f.error());
         return 1;
     }
     return 0;
+}
+
+
+static int api_read_file(const char *name, uint32_t level, uint32_t offset,
+                         size_t *len)
+// ----------------------------------------------------------------------------
+//   Read a file of the DATA folder from its start into a text on the stack
+// ----------------------------------------------------------------------------
+{
+    return read_file(name, level, offset, len, 0);
+}
+
+
+static int api_read_file_at(const char *name, uint32_t level,
+                            uint32_t offset, uint32_t *args)
+// ----------------------------------------------------------------------------
+//   Read part of a file of the DATA folder into a text on the stack
+// ----------------------------------------------------------------------------
+//   args[0] is the byte of the file to start from, args[1] the room on
+//   entry and the size of the file on return, as for ReadFile.
+{
+    size_t len = args[1];
+    int    res = read_file(name, level, offset, &len, args[0]);
+    args[1] = uint32_t(len);
+    return res;
 }
 
 
@@ -709,8 +737,9 @@ static const uintptr_t native_api_table[NATIVE_API_COUNT] =
     uintptr_t(api_assemble),
     uintptr_t(api_select_file),
     uintptr_t(api_select_new_file),
+    uintptr_t(api_read_file_at),
 };
-static_assert(NATIVE_API_SelectNewFile == 18 && NATIVE_API_COUNT == 19,
+static_assert(NATIVE_API_ReadFileAt == 19 && NATIVE_API_COUNT == 20,
               "Native API table out of sync with assembler.h");
 
 
@@ -816,6 +845,7 @@ object::result code::execute() const
         (void *) api_interrupted, (void *) api_read_file,
         (void *) api_write_file, (void *) api_assemble,
         (void *) api_select_file, (void *) api_select_new_file,
+        (void *) api_read_file_at,
     };
     (void) data;
     rt.native_code_error();

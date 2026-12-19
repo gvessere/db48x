@@ -8283,11 +8283,15 @@ void tests::native_code()
     step("Native API version")
         .test(CLEAR, "\"push {r4, lr}; ldr r0, [r9]; rpl PushInteger; "
               "pop {r4, pc}\" ASM EVAL", ENTER)
-        .expect("3");
+        .expect("4");
     step("SelectNewFile is API entry 18")
         .test(CLEAR, "\"ldr r3, [r0, #SelectNewFile]; blx r3\" ASM ToStr",
               ENTER)
         .expect("\"Code 836C9847\"");
+    step("ReadFileAt is API entry 19")
+        .test(CLEAR, "\"ldr r3, [r0, #ReadFileAt]; blx r3\" ASM ToStr",
+              ENTER)
+        .expect("\"Code C36C9847\"");
     step("WriteFile and ReadFile of the DATA folder")
         .test(CLEAR, "\"xxxxx\" \"Hello\" "
               "\"push {r4, lr}; sub sp, #16; "
@@ -8303,6 +8307,57 @@ void tests::native_code()
         .expect("5")
         .test("DROP DROP", ENTER)
         .expect("\"xHelx\"")
+        .test(CLEAR, "\"n.tx\" PURGE", ENTER)
+        .noerror();
+    step("ReadFileAt from the middle of a file")
+        .test(CLEAR, "\"xxxxx\" \"Hello\" "
+              "\"push {r4, lr}; sub sp, #16; "
+              "ldr r0, =0x78742E6E; str r0, [sp, #8]; "
+              "movs r0, #0; str r0, [sp, #12]; "
+              "add r0, sp, #8; movs r1, #1; movs r2, #0; movs r3, #5; "
+              "rpl WriteFile; cbnz r0, done; "
+              "movs r3, #2; str r3, [sp]; movs r3, #3; str r3, [sp, #4]; "
+              "add r0, sp, #8; movs r1, #2; movs r2, #1; mov r3, sp; "
+              "rpl ReadFileAt; cbnz r0, done; "
+              "ldr r0, [sp, #4]; rpl PushInteger; "
+              "done: add sp, #16; pop {r4, pc}\" ASM EVAL", ENTER)
+        .expect("5")
+        .test("DROP DROP", ENTER)
+        .expect("\"xllox\"")
+        .test(CLEAR, "\"n.tx\" PURGE", ENTER)
+        .noerror();
+    step("ReadFileAt near the end reads less")
+        .test(CLEAR, "\"xxxxx\" \"Hello\" "
+              "\"push {r4, lr}; sub sp, #16; "
+              "ldr r0, =0x78742E6E; str r0, [sp, #8]; "
+              "movs r0, #0; str r0, [sp, #12]; "
+              "add r0, sp, #8; movs r1, #1; movs r2, #0; movs r3, #5; "
+              "rpl WriteFile; cbnz r0, done; "
+              "movs r3, #4; str r3, [sp]; movs r3, #3; str r3, [sp, #4]; "
+              "add r0, sp, #8; movs r1, #2; movs r2, #1; mov r3, sp; "
+              "rpl ReadFileAt; cbnz r0, done; "
+              "ldr r0, [sp, #4]; rpl PushInteger; "
+              "done: add sp, #16; pop {r4, pc}\" ASM EVAL", ENTER)
+        .expect("5")
+        .test("DROP DROP", ENTER)
+        .expect("\"xoxxx\"")
+        .test(CLEAR, "\"n.tx\" PURGE", ENTER)
+        .noerror();
+    step("ReadFileAt past the end reads nothing")
+        .test(CLEAR, "\"xxxxx\" \"Hello\" "
+              "\"push {r4, lr}; sub sp, #16; "
+              "ldr r0, =0x78742E6E; str r0, [sp, #8]; "
+              "movs r0, #0; str r0, [sp, #12]; "
+              "add r0, sp, #8; movs r1, #1; movs r2, #0; movs r3, #5; "
+              "rpl WriteFile; cbnz r0, done; "
+              "movs r3, #9; str r3, [sp]; movs r3, #3; str r3, [sp, #4]; "
+              "add r0, sp, #8; movs r1, #2; movs r2, #1; mov r3, sp; "
+              "rpl ReadFileAt; cbnz r0, done; "
+              "ldr r0, [sp, #4]; rpl PushInteger; "
+              "done: add sp, #16; pop {r4, pc}\" ASM EVAL", ENTER)
+        .expect("5")
+        .test("DROP DROP", ENTER)
+        .expect("\"xxxxx\"")
         .test(CLEAR, "\"n.tx\" PURGE", ENTER)
         .noerror();
     step("ReadFile of a missing file fails")

@@ -476,6 +476,24 @@ static void api_hook(uc_engine *uc, uint64_t addr, uint32_t size, void *)
         }
         break;
     }
+    case 19:                                        // ReadFileAt
+    {
+        uint32_t r2 = reg(uc, UC_ARM_REG_R2);
+        uint32_t r3 = reg(uc, UC_ARM_REG_R3);
+        byte *hn = g2h(r0, 1);
+        byte *ha = g2h(r3, 8);
+        if (!hn || !ha)
+        {
+            res = 1;
+            break;
+        }
+        std::string name((char *) hn);
+        uint32_t args[2];
+        memcpy(args, ha, 8);
+        res = api_read_file_at(name.c_str(), r1, r2, args);
+        memcpy(ha, args, 8);
+        break;
+    }
     case 17:                                        // SelectFile
     case 18:                                        // SelectNewFile
     {
