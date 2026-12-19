@@ -10,9 +10,12 @@ or by calling the variable that holds it, executes it at full processor speed. T
 machine code can freeze or reset the calculator, and an infinite loop can only
 be interrupted if the code checks for it. Save your work before experimenting.
 
-Native code can only run on the calculator itself. In the simulator, `Code`
-objects can be assembled, stored and edited, but evaluating them reports an
-error.
+Native code is meant to run on the calculator itself. In most simulators,
+`Code` objects can be assembled, stored and edited, but evaluating them reports
+an error. On Linux, a simulator built with the Unicorn CPU emulator installed
+runs them in an emulated DM42n, which is useful for testing. Its screen and
+keyboard are emulated separately from the simulator's window, so a program's
+drawing isn't shown there.
 
 ## Assemble
 
