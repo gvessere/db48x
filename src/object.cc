@@ -351,6 +351,8 @@ retry:
                     r = DoUntil::do_parse(p);
                     if (r == SKIP)
                         r = directory::do_parse(p);
+                    if (r == SKIP)
+                        r = data::do_parse(p);
                     break;
                 case 'f':
                     r = ForNext::do_parse(p);
@@ -1856,10 +1858,70 @@ bool object::is_simplifiable() const
 }
 
 
+static object_p contained_objects(object_p obj)
+// ----------------------------------------------------------------------------
+//   Where the objects held by a container start, nullptr if not a container
+// ----------------------------------------------------------------------------
+//   Containers end with the objects they hold: what comes before them (the
+//   type, lengths, local names, a tag's label) is compared as bytes.
+{
+    byte_p p = obj->payload();
+    switch (obj->type())
+    {
+    case object::ID_list:
+    case object::ID_array:
+    case object::ID_program:
+    case object::ID_block:
+    case object::ID_expression:
+    case object::ID_funcall:
+        leb128<size_t>(p);
+        return object_p(p);
+    case object::ID_locals:
+    {
+        leb128<size_t>(p);
+        size_t vars = leb128<size_t>(p);
+        while (vars--)
+        {
+            size_t len = leb128<size_t>(p);
+            p += len;
+        }
+        return object_p(p);
+    }
+    case object::ID_tag:
+    {
+        size_t len = leb128<size_t>(p);
+        return object_p(p + len);
+    }
+    case object::ID_ForNext:
+    case object::ID_ForStep:
+    {
+        p++;
+        size_t len = leb128<size_t>(p);
+        return object_p(p + len);
+    }
+    case object::ID_IfThen:
+    case object::ID_IfThenElse:
+    case object::ID_DoUntil:
+    case object::ID_WhileRepeat:
+    case object::ID_StartNext:
+    case object::ID_StartStep:
+    case object::ID_CaseStatement:
+    case object::ID_CaseThen:
+    case object::ID_CaseWhen:
+        return object_p(p);
+    default:
+        return nullptr;
+    }
+}
+
+
 int object::compare_to(object_p other) const
 // ----------------------------------------------------------------------------
-//   Bitwise comparison of two objects
+//   Bitwise comparison of two objects, code compared by its machine code
 // ----------------------------------------------------------------------------
+//   A Code object that ran may have its code slid inside it (see
+//   code::align), so code, and containers that may hold code (at any
+//   depth), are compared by their contents rather than their bytes.
 {
     if (other == this)
         return 0;
@@ -1867,10 +1929,38 @@ int object::compare_to(object_p other) const
     id oty = other->type();
     if (ty != oty)
         return ty > oty ? -1 : 1;
+    if (ty == ID_code)
+        return code_p(this)->compare(code_p(other));
     size_t sz = size();
     size_t osz = other->size();
     size_t ssz = sz < osz ? sz : osz;
-    if (int diff = memcmp(this, other, ssz))
+    int diff = memcmp(this, other, ssz);
+    if (diff && sz == osz)
+    {
+        if (object_p first = contained_objects(this))
+        {
+            object_p ofirst = contained_objects(other);
+            size_t hdr = ptrdiff(first, this);
+            if (ofirst && ptrdiff(ofirst, other) == hdr)
+            {
+                if (int hdiff = memcmp(this, other, hdr))
+                    return hdiff;
+                object_p end = skip();
+                object_p oend = other->skip();
+                object_p o = ofirst;
+                for (object_p x = first; x < end; x = x->skip())
+                {
+                    if (o >= oend)
+                        return 1;
+                    if (int cdiff = x->compare_to(o))
+                        return cdiff;
+                    o = o->skip();
+                }
+                return o < oend ? -1 : 0;
+            }
+        }
+    }
+    if (diff)
         return diff;
     return sz < osz ? -1 : sz > osz ? 1 : 0;
 }

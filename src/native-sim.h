@@ -357,13 +357,7 @@ static uc_engine *map_all(uc_engine *uc)
 }
 
 
-struct call_state
-{
-    uc_engine *uc;
-    object_p   copy_at;         // Where the running copy was
-    const object_g *copy;       // Where it is now
-};
-static call_state *current;
+static bool aborted;                            // Stopped: the code moved
 
 
 static void api_hook(uc_engine *uc, uint64_t addr, uint32_t size, void *)
@@ -528,6 +522,29 @@ static void api_hook(uc_engine *uc, uint64_t addr, uint32_t size, void *)
         res = api_assemble(r0, r1, r2, err);
         break;
     }
+    case 20:                                        // NewData
+        res = api_new_data(r0);
+        break;
+    case 21:                                        // DataBytes
+    {
+        uint32_t r2 = reg(uc, UC_ARM_REG_R2);
+        byte    *hp = g2h(r1, 4);
+        byte    *hl = g2h(r2, 4);
+        byte    *ptr = nullptr;
+        size_t   len = 0;
+        res = hp && hl ? api_data_bytes(r0, &ptr, &len) : 1;
+        if (!res)
+        {
+            uint32_t gp = h2g(ptr);
+            uint32_t l32 = uint32_t(len);
+            memcpy(hp, &gp, 4);
+            memcpy(hl, &l32, 4);
+        }
+        break;
+    }
+    case 22:                                        // ResizeData
+        res = api_resize_data(r0, r1);
+        break;
     default:
         fprintf(stderr, "native-sim: API %u not emulated\n", idx);
         res = 1;
@@ -535,37 +552,30 @@ static void api_hook(uc_engine *uc, uint64_t addr, uint32_t size, void *)
     if (trace && idx != 11)
         fprintf(stderr, "native-sim: API %u (%08x, %08x) -> %d\n",
                 idx, r0, r1, res);
+    // As on the calculator: never return into code that moved
     bool tail = (reg(uc, UC_ARM_REG_LR) | 1) == (G_RET | 1);
-    if (current && !tail && object_p(*current->copy) != current->copy_at)
+    if (!tail && native_runs && native_runs->moved())
     {
-        fprintf(stderr, "native-sim: *** THE RUNNING CODE MOVED from %p to "
-                "%p during API %u: this would crash on the calculator\n",
-                (void *) current->copy_at, (void *) object_p(*current->copy),
-                idx);
-        current->copy_at = object_p(*current->copy);
+        fprintf(stderr, "native-sim: the running code moved from %p to %p "
+                "during API %u\n", (void *) native_runs->start,
+                (void *) native_runs->entry(), idx);
+        rt.error(native_moved_message);
+        aborted = true;
+        uc_emu_stop(uc);
+        res = 1;
     }
     setreg(uc, UC_ARM_REG_R0, uint32_t(res));
 }
 
 
-static object::result native_sim_execute(const code *self_p,
-                                         byte_p, size_t len)
+static int native_sim_call(byte *entry, size_t len)
 // ----------------------------------------------------------------------------
-//   Same steps as on the calculator, then run the copy with Unicorn
+//   Run the code where execute() placed it, with Unicorn
 // ----------------------------------------------------------------------------
+//   Returns the status of the code, or -1 if the emulation failed (the
+//   error is then set)
 {
     init_once();
-    code_g self = self_p;
-    rt.gc();
-    code_g copy = rt.make<code>(object::ID_code, len + 8);
-    if (!copy)
-        return object::ERROR;
-    byte   *buffer = (byte *) copy->data();
-    size_t  l2     = 0;
-    byte_p  data   = self->data(&l2);
-    byte   *entry = (byte *) ((uintptr_t(buffer) + 7) & ~uintptr_t(7));
-    memcpy(entry, data, len);
-
     byte *lo = rt.memory_low();
     byte *hi = rt.memory_high();
     rpl_host = uintptr_t(lo) & ~uintptr_t(4095);
@@ -573,7 +583,10 @@ static object::result native_sim_execute(const code *self_p,
 
     uc_engine *uc = nullptr;
     if (uc_open(UC_ARCH_ARM, uc_mode(UC_MODE_THUMB | UC_MODE_MCLASS), &uc))
-        return object::ERROR;
+    {
+        rt.error("Native code emulator unavailable");
+        return -1;
+    }
     map_all(uc);
 
     // API table: word 0 version, then stubs (bx lr) at G_API + 0x100
@@ -606,9 +619,8 @@ static object::result native_sim_execute(const code *self_p,
     setreg(uc, UC_ARM_REG_R9, G_API);
     setreg(uc, UC_ARM_REG_LR, G_RET | 1);
 
-    call_state cs = { uc, object_p(copy), (const object_g *) &copy };
-    call_state *saved = current;
-    current = &cs;
+    bool saved_aborted = aborted;
+    aborted = false;
     depth++;
     stopped = false;
     uint32_t start = h2g(entry) | 1;
@@ -651,9 +663,15 @@ static object::result native_sim_execute(const code *self_p,
         postq.clear();
     }
     depth--;
-    current = saved;
+    bool was_aborted = aborted;
+    aborted = saved_aborted;
     uint32_t pc = reg(uc, UC_ARM_REG_PC);
     uint32_t status = reg(uc, UC_ARM_REG_R0);
+    if (was_aborted)
+    {
+        uc_close(uc);
+        return 1;
+    }
     if (err || (pc != G_RET && !stopped))
     {
         fprintf(stderr, "native-sim: emulation stopped at pc %08x: %s\n",
@@ -664,27 +682,17 @@ static object::result native_sim_execute(const code *self_p,
                 reg(uc, UC_ARM_REG_LR));
         uc_close(uc);
         rt.error("Native code crashed (emulator)");
-        return object::ERROR;
+        return -1;
     }
     uc_close(uc);
     if (stopped && pc != G_RET)
     {
         rt.error("Key script ended");
-        return object::ERROR;
+        return -1;
     }
-    if (status)
-    {
-        if (!rt.error())
-        {
-            snprintf(native_error_message, sizeof(native_error_message),
-                     "Native code error %d", status);
-            rt.error(native_error_message);
-        }
-        return object::ERROR;
-    }
-    return rt.error() ? object::ERROR : object::OK;
+    return int(status);
 }
 
 } // namespace native_sim
 
-using native_sim::native_sim_execute;
+using native_sim::native_sim_call;

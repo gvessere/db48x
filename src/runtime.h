@@ -140,6 +140,17 @@ struct runtime_invariants
 
 
 
+object_p native_floor();
+// ----------------------------------------------------------------------------
+//   End of the highest native code running: collections keep what is below
+// ----------------------------------------------------------------------------
+
+bool native_clone_global(object_p global, size_t size, object_p &cloned);
+// ----------------------------------------------------------------------------
+//   Running native code in a global about to be replaced follows its clone
+// ----------------------------------------------------------------------------
+
+
 struct runtime
 // ----------------------------------------------------------------------------
 //   The RPL runtime information
@@ -245,6 +256,24 @@ struct runtime
     // ------------------------------------------------------------------------
     {
         SaveArgs = true;
+    }
+
+
+    bool in_globals(object_p obj) const
+    // ------------------------------------------------------------------------
+    //   Check if an object is among the global objects (never collected)
+    // ------------------------------------------------------------------------
+    {
+        return obj >= LowMem && obj < Globals;
+    }
+
+
+    bool in_temporaries(object_p obj) const
+    // ------------------------------------------------------------------------
+    //   Check if an object is among the temporaries
+    // ------------------------------------------------------------------------
+    {
+        return obj >= Globals && obj < Temporaries;
     }
 
 

@@ -496,11 +496,23 @@ size_t runtime::gc()
     object_p *firstret    = Returns;
     object_p *lastret     = HighMem;
 
+    // Native code running among the temporaries must not move: everything
+    // up to its end stays where it is, garbage included, until it returns.
+    // Allocation only happens above it, so that space could not be reused
+    // before then anyway.
+    object_p floor        = native_floor();
+
     for (object_p obj = first; obj < last; obj = next)
     {
         bool found = false;
         objcount++;
         next = obj->skip();
+        if (next <= floor)
+        {
+            record(gc_details, "Keeping %p below running native code", obj);
+            free = next;
+            continue;
+        }
         record(gc_details, "Scanning object %p (ends at %p)", obj, next);
         for (object_p *s = firstobjptr; s < lastobjptr && !found; s++)
         {
@@ -1035,7 +1047,7 @@ bool runtime::clone_global(object_p global, size_t sz)
             *s = cloned + (*s - global);
         }
     }
-    return true;
+    return native_clone_global(global, sz, cloned);
 }
 
 

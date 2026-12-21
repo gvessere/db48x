@@ -8219,7 +8219,7 @@ void tests::native_code()
     step("Forward CBZ after code that grows between passes")
         .test(CLEAR, "\"ldr r1, =0x12345670; cbz r0, done; nop; "
               "done: bx lr; .space 1100; .ltorg\" ASM", ENTER)
-        .expect("Large code (1120 bytes)");
+        .expect("Large code (1128 bytes)");
     step("Comments")
         .test(CLEAR, "\"movs r0, #42 // answer; bx lr\" ASM ToStr", ENTER)
         .expect("\"Code 2A20\"");
@@ -8255,6 +8255,35 @@ void tests::native_code()
         .test(CLEAR, "{ Code 123 }", ENTER)
         .error("Syntax error");
 
+    step("Data objects")
+        .test(CLEAR, "Data \"Game\" 0A1B2C", ENTER)
+        .type(ID_data).expect("Data Game (3 bytes)");
+    step("Data objects render as their owner and hexadecimal bytes")
+        .test(CLEAR, "Data \"Game\" 0a1b2c ToStr", ENTER)
+        .expect("\"Data \"\"Game\"\" 0A1B2C\"");
+    step("Data without an owner or bytes")
+        .test(CLEAR, "Data \"\" DUP ToStr", ENTER)
+        .expect("\"Data \"\"\"\"\"")
+        .test("DROP", ENTER)
+        .expect("Data (0 bytes)");
+    step("A word after the owner that is not all hexadecimal is not bytes")
+        .test(CLEAR, "Data \"x\" DUP SAME", ENTER)
+        .expect("True");
+    step("Data objects can be stored and compared")
+        .test(CLEAR, "Data \"x\" 0102 'NatD' STO "
+              "'NatD' RCL Data \"x\" 0102 SAME", ENTER)
+        .expect("True")
+        .test(CLEAR, "'NatD' RCL Data \"y\" 0102 SAME", ENTER)
+        .expect("False")
+        .test(CLEAR, "'NatD' PURGE", ENTER)
+        .noerror();
+    step("Data objects evaluate to themselves")
+        .test(CLEAR, "« Data \"x\" 01 » EVAL EVAL", ENTER)
+        .type(ID_data).expect("Data x (1 bytes)");
+    step("Data with an odd number of hexadecimal digits")
+        .test(CLEAR, "Data \"x\" 123", ENTER)
+        .error("Syntax error");
+
     step("Unknown instruction reports the line")
         .test(CLEAR, "\"nop; foo r0\" ASM", ENTER)
         .error("Line 1: Unknown instruction");
@@ -8283,7 +8312,7 @@ void tests::native_code()
     step("Native API version")
         .test(CLEAR, "\"push {r4, lr}; ldr r0, [r9]; rpl PushInteger; "
               "pop {r4, pc}\" ASM EVAL", ENTER)
-        .expect("4");
+        .expect("5");
     step("SelectNewFile is API entry 18")
         .test(CLEAR, "\"ldr r3, [r0, #SelectNewFile]; blx r3\" ASM ToStr",
               ENTER)
@@ -8389,6 +8418,130 @@ void tests::native_code()
               "\"push {r4, lr}; movs r0, #1; movs r1, #0; movs r2, #9; "
               "movs r3, #0; rpl Assemble; pop {r4, pc}\" ASM EVAL", ENTER)
         .error("Bad argument value");
+
+    step("Native code runs in place, aligned on 8 bytes")
+        .test(CLEAR, "\"push {r4, lr}; mov r0, pc; and r0, r0, #7; "
+              "rpl PushInteger; pop {r4, pc}\" ASM EVAL", ENTER)
+        .expect("6");
+    step("Code that ran in place still compares equal to the same code")
+        .test(CLEAR, "\"push {r4, lr}; mov r0, pc; and r0, r0, #7; "
+              "rpl PushInteger; pop {r4, pc}\" ASM 'NatA' STO "
+              "NatA 'NatA' RCL "
+              "\"push {r4, lr}; mov r0, pc; and r0, r0, #7; "
+              "rpl PushInteger; pop {r4, pc}\" ASM SAME", ENTER)
+        .expect("True")
+        .test("DROP", ENTER)
+        .expect("6")
+        .test(CLEAR, "'NatA' PURGE", ENTER)
+        .noerror();
+    step("A list holding code that ran still compares equal")
+        .test(CLEAR, "\"push {r4, lr}; mov r0, pc; and r0, r0, #7; "
+              "rpl PushInteger; pop {r4, pc}\" ASM 1 →List 'NatL' STO "
+              "'NatL' RCL 1 GET EVAL DROP 'NatL' RCL "
+              "\"push {r4, lr}; mov r0, pc; and r0, r0, #7; "
+              "rpl PushInteger; pop {r4, pc}\" ASM 1 →List SAME", ENTER)
+        .expect("True")
+        .test(CLEAR, "'NatL' PURGE", ENTER)
+        .noerror();
+    step("Code nested in lists compares by its machine code")
+        .test(CLEAR, "\"push {r4, lr}; mov r0, pc; and r0, r0, #7; "
+              "rpl PushInteger; pop {r4, pc}\" ASM 1 →List 2 SWAP 2 →List "
+              "'NatL' STO "
+              "'NatL' RCL 2 GET 1 GET EVAL DROP 'NatL' RCL "
+              "\"push {r4, lr}; mov r0, pc; and r0, r0, #7; "
+              "rpl PushInteger; pop {r4, pc}\" ASM 1 →List 2 SWAP 2 →List "
+              "==", ENTER)
+        .expect("True")
+        .test(CLEAR, "'NatL' RCL { 2 { 3 } } SAME", ENTER)
+        .expect("False")
+        .test(CLEAR, "'NatL' PURGE", ENTER)
+        .noerror();
+    step("Code objects compare by their machine code only")
+        .test(CLEAR, "Code 2A207047 Code 2A207047 ==", ENTER)
+        .expect("True")
+        .test(CLEAR, "Code 2A207047 Code 2B207047 SAME", ENTER)
+        .expect("False");
+    step("Garbage collection keeps running code in place")
+        .test(CLEAR, "{ 1 2 3 4 5 6 7 8 } DROP "
+              "\"push {r4, lr}; adr r0, gc; movs r1, #14; rpl Evaluate; "
+              "cbnz r0, out; movs r0, #1; rpl PushInteger; "
+              "out: pop {r4, pc}; .align 2; "
+              "gc: .ascii \"\"GarbageCollect\"\"\" ASM EVAL", ENTER)
+        .expect("1")
+        .test(CLEAR, "GarbageCollect", ENTER)
+        .noerror();
+    step("Storing while running is stopped with an error")
+        .test(CLEAR, "\"push {r4, lr}; adr r0, st; movs r1, #12; "
+              "rpl Evaluate; cbnz r0, out; movs r0, #1; rpl PushInteger; "
+              "out: pop {r4, pc}; .align 2; "
+              "st: .ascii \"\"1 'NatB' STO\"\"\" ASM 'NatA' STO NatA",
+              ENTER)
+        .error("Native code moved while running")
+        .test(CLEAR, "{ NatA NatB } PURGE", ENTER)
+        .noerror();
+    step("Storing as a tail call")
+        .test(CLEAR, "\"push {r4, lr}; adr r0, st; movs r1, #13; "
+              "pop {r4, lr}; ldr.w ip, [r9, #44]; bx ip; .align 2; "
+              "st: .ascii \"\"42 'NatB' STO\"\"\" ASM 'NatA' STO NatA NatB",
+              ENTER)
+        .expect("42")
+        .test(CLEAR, "{ NatA NatB } PURGE", ENTER)
+        .noerror();
+    step("Storing into its own variable as a tail call")
+        .test(CLEAR, "\"push {r4, lr}; adr r0, st; movs r1, #12; "
+              "pop {r4, lr}; ldr.w ip, [r9, #44]; bx ip; .align 2; "
+              "st: .ascii \"\"7 'NatA' STO\"\"\" ASM 'NatA' STO NatA NatA",
+              ENTER)
+        .expect("7")
+        .test(CLEAR, "'NatA' PURGE", ENTER)
+        .noerror();
+    step("Purging its own variable as a tail call")
+        .test(CLEAR, "\"push {r4, lr}; adr r0, st; movs r1, #12; "
+              "pop {r4, lr}; ldr.w ip, [r9, #44]; bx ip; .align 2; "
+              "st: .ascii \"\"'NatA' PURGE\"\"\" ASM 'NatA' STO NatA "
+              "'NatA' RCL", ENTER)
+        .error("Undefined name");
+    step("NewData, DataBytes and ResizeData")
+        .test(CLEAR, "\"push {r4, lr}; sub sp, #8; movs r0, #4; rpl NewData; "
+              "cbnz r0, out; movs r0, #1; add r1, sp, #0; add r2, sp, #4; "
+              "rpl DataBytes; cbnz r0, out; ldr r1, [sp]; movs r2, #0xAB; "
+              "strb r2, [r1, #2]; ldr r0, [sp, #4]; rpl PushInteger; "
+              "cbnz r0, out; movs r0, #2; movs r1, #6; rpl ResizeData; "
+              "out: add sp, #8; pop {r4, pc}\" ASM EVAL", ENTER)
+        .expect("4")
+        .test("DROP ToStr", ENTER)
+        .expect("\"Data \"\"\"\" 0000AB000000\"");
+    step("DataBytes requires a data object")
+        .test(CLEAR, "\"abc\" \"push {r4, lr}; sub sp, #8; movs r0, #1; "
+              "add r1, sp, #0; add r2, sp, #4; rpl DataBytes; "
+              "add sp, #8; pop {r4, pc}\" ASM EVAL", ENTER)
+        .error("Bad argument type");
+    step("WriteFile and ReadFile with data objects")
+        .test(CLEAR, "Data \"\" 48690021 Data \"\" 00000000 "
+              "\"push {r4, lr}; sub sp, #16; "
+              "ldr r0, =0x78742E6E; str r0, [sp, #8]; "
+              "movs r0, #0; str r0, [sp, #12]; "
+              "add r0, sp, #8; movs r1, #2; movs r2, #0; movs r3, #4; "
+              "rpl WriteFile; cbnz r0, done; "
+              "movs r3, #4; str r3, [sp]; "
+              "add r0, sp, #8; movs r1, #1; movs r2, #0; mov r3, sp; "
+              "rpl ReadFile; "
+              "done: add sp, #16; pop {r4, pc}\" ASM EVAL ToStr", ENTER)
+        .expect("\"Data \"\"\"\" 48690021\"")
+        .test(CLEAR, "\"n.tx\" PURGE", ENTER)
+        .noerror();
+    step("Code in a variable calling code in another")
+        .test(CLEAR, "\"push {r4, lr}; movs r0, #5; rpl PushInteger; "
+              "pop {r4, pc}\" ASM 'NatB' STO "
+              "\"push {r4, lr}; adr r0, st; movs r1, #4; rpl Evaluate; "
+              "cbnz r0, out; movs r0, #6; rpl PushInteger; "
+              "out: pop {r4, pc}; .align 2; st: .ascii \"\"NatB\"\"\" ASM "
+              "'NatA' STO NatA", ENTER)
+        .expect("6")
+        .test("DROP", ENTER)
+        .expect("5")
+        .test(CLEAR, "{ NatA NatB } PURGE", ENTER)
+        .noerror();
 #endif // SIMULATOR
     test(CLEAR);
 }
@@ -16326,6 +16479,16 @@ void tests::library()
         .test(CLEAR, "{ \"LibraryHelp\" \"KineticEnergy\" }",
               ID_FilesMenu, ID_Attach, ID_Libs)
         .expect("{ Dedicace LibraryHelp PeriSel KineticEnergy }");
+    step("Detach libraries to attach them again as a list")
+        .test(CLEAR, "{ ⓁLibraryHelp ⓁPeriSel ⓁKineticEnergy }",
+              ID_FilesMenu, ID_Detach, ID_Libs)
+        .expect("{ Dedicace }");
+    step("Attach a list of library entries, the list kept intact")
+        .test(CLEAR, "{ ⓁLibraryHelp ⓁPeriSel ⓁKineticEnergy } DUP ",
+              ID_FilesMenu, ID_Attach, ID_Libs)
+        .expect("{ Dedicace LibraryHelp PeriSel KineticEnergy }")
+        .test(BSP)
+        .expect("{ LibraryHelp PeriSel KineticEnergy }");
 
 
     step("Math: Collatz conjecture benchmark")
