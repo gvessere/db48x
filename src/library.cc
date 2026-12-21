@@ -227,6 +227,16 @@ object_p xlib::attach() const
         }
         rt.xlib(idx, value);
         cleaner::disable();
+
+        // Native code runs in place: collect garbage now, which moves it
+        // down right above live objects, so that little garbage is kept
+        // below it while it runs. Only for code, since callers of other
+        // entries may hold object pointers across this.
+        if (value->type() == ID_code)
+        {
+            rt.gc();
+            value = rt.xlib(idx);
+        }
     }
     return value;
 }
@@ -278,10 +288,12 @@ bool xlib::operation(object_p obj, object_p (xlib::*op)() const)
 //   Perform an operation on the given item or items
 // ----------------------------------------------------------------------------
 {
-    if (list_p lst = obj->as_array_or_list())
+    if (list_g lst = obj->as_array_or_list())
     {
-        for (object_p obj : *lst)
-            if (!operation(obj, op))
+        // By index: attaching collects garbage, which can move the list
+        size_t n = lst->items();
+        for (size_t i = 0; i < n; i++)
+            if (!operation(lst->at(i), op))
                 return false;
         return true;
     }

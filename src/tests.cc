@@ -16457,6 +16457,16 @@ void tests::library()
         .test(CLEAR, "{ \"LibraryHelp\" \"KineticEnergy\" }",
               ID_FilesMenu, ID_Attach, ID_Libs)
         .expect("{ Dedicace LibraryHelp PeriSel KineticEnergy }");
+    step("Detach libraries to attach them again as a list")
+        .test(CLEAR, "{ ⓁLibraryHelp ⓁPeriSel ⓁKineticEnergy }",
+              ID_FilesMenu, ID_Detach, ID_Libs)
+        .expect("{ Dedicace }");
+    step("Attach a list of library entries, the list kept intact")
+        .test(CLEAR, "{ ⓁLibraryHelp ⓁPeriSel ⓁKineticEnergy } DUP ",
+              ID_FilesMenu, ID_Attach, ID_Libs)
+        .expect("{ Dedicace LibraryHelp PeriSel KineticEnergy }")
+        .test(BSP)
+        .expect("{ LibraryHelp PeriSel KineticEnergy }");
 
 
     step("Math: Collatz conjecture benchmark")

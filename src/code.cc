@@ -418,15 +418,6 @@ static uint native_library_index(object_p obj)
 }
 
 
-static bool native_in_library(object_p obj)
-// ----------------------------------------------------------------------------
-//   Check if an object is the value of a library entry, or inside one
-// ----------------------------------------------------------------------------
-{
-    return native_library_index(obj) != ~0U;
-}
-
-
 // The return address of the API call in progress, to tell a tail call (the
 // native code jumped to the API as its last act, the API returns for it)
 static byte_p native_from = nullptr;
@@ -1234,7 +1225,9 @@ object::result code::execute() const
 //   Global objects are never moved by garbage collection, and collections
 //   keep native code running among the temporaries in place (see
 //   native_floor). Storing or purging a variable moves both, so native
-//   code must only do that as its very last action (tail call).
+//   code must only do that as its very last action (tail call). Library
+//   entries holding code are collected when attached (see xlib::attach),
+//   so that little garbage is kept below their code while it runs.
 {
     size_t len = 0;
     data(&len);
@@ -1254,11 +1247,6 @@ object::result code::execute() const
         if (!self)
             return ERROR;
     }
-
-    // Library code can run for long: collect first, so that little garbage
-    // stays below it while it runs
-    if (rt.in_temporaries(+self) && native_in_library(+self))
-        rt.gc();
 
     byte *entry = self->align();
 #if defined(FIRMWARE)
@@ -1303,7 +1291,6 @@ object::result code::execute() const
         (void *) api_read_file_at, (void *) api_new_data,
         (void *) api_data_bytes, (void *) api_resize_data,
     };
-    (void) native_in_library;
     (void) native_moved_message;
     rt.native_code_error();
     return ERROR;
