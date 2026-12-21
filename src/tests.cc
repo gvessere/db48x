@@ -8434,6 +8434,28 @@ void tests::native_code()
         .expect("6")
         .test(CLEAR, "'NatA' PURGE", ENTER)
         .noerror();
+    step("A list holding code that ran still compares equal")
+        .test(CLEAR, "\"push {r4, lr}; mov r0, pc; and r0, r0, #7; "
+              "rpl PushInteger; pop {r4, pc}\" ASM 1 →List 'NatL' STO "
+              "'NatL' RCL 1 GET EVAL DROP 'NatL' RCL "
+              "\"push {r4, lr}; mov r0, pc; and r0, r0, #7; "
+              "rpl PushInteger; pop {r4, pc}\" ASM 1 →List SAME", ENTER)
+        .expect("True")
+        .test(CLEAR, "'NatL' PURGE", ENTER)
+        .noerror();
+    step("Code nested in lists compares by its machine code")
+        .test(CLEAR, "\"push {r4, lr}; mov r0, pc; and r0, r0, #7; "
+              "rpl PushInteger; pop {r4, pc}\" ASM 1 →List 2 SWAP 2 →List "
+              "'NatL' STO "
+              "'NatL' RCL 2 GET 1 GET EVAL DROP 'NatL' RCL "
+              "\"push {r4, lr}; mov r0, pc; and r0, r0, #7; "
+              "rpl PushInteger; pop {r4, pc}\" ASM 1 →List 2 SWAP 2 →List "
+              "==", ENTER)
+        .expect("True")
+        .test(CLEAR, "'NatL' RCL { 2 { 3 } } SAME", ENTER)
+        .expect("False")
+        .test(CLEAR, "'NatL' PURGE", ENTER)
+        .noerror();
     step("Code objects compare by their machine code only")
         .test(CLEAR, "Code 2A207047 Code 2A207047 ==", ENTER)
         .expect("True")
