@@ -1643,6 +1643,7 @@ ID(pixmap)                      // 16 BPP
 ID(bitmap)                      // 1 BPP
 
 ID(code)                        // Native machine code
+ID(data)                        // Data for native code
 
 ID(font)
 ID(dense_font)

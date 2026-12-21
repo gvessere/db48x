@@ -133,18 +133,30 @@ Thumb bit.
 
 ### Where code runs
 
-When a `Code` object is evaluated, it is copied into a new temporary object
-in RPL memory and runs from there. This leaves the small C heap free for the
-stack of the native code, so programs can be as large as RPL memory allows.
+A `Code` object runs where it is, without being copied. Its machine code must
+start on an 8-byte boundary, so the object keeps a few spare bytes: before
+running, the code is moved inside the object to the next 8-byte boundary, and
+moved back afterwards. This is invisible to programs, and equal code objects
+remain equal.
 
-That copy moves if RPL memory is reorganized, which would crash the program.
-Creating objects does not move it: `PushInteger`, `PushText` or `Evaluate`
-with source code such as `'X' RCL` are fine. Storing or purging a variable,
-for example with `Evaluate` of `'X' STO`, does move it. Do this only as the
-very last action of the program, by jumping to `Evaluate` with the original
-return address in `lr` instead of calling it, so that it returns directly to
-DB48X. A garbage collection while the code runs can also move it, but this
-only happens if RPL memory runs out.
+Code stored in a global variable, or in a program stored in one, is never
+moved by garbage collection. Code anywhere else, for example on the stack or
+in a library entry, is kept in place while it runs: garbage collection then
+leaves it and everything below it where they are. That memory could not be
+used before the code returns anyway, and it is reclaimed by the next garbage
+collection after that.
+
+Storing or purging a variable moves the code in all cases. Do this only as
+the very last action of the program, by jumping to `Evaluate` with the
+original return address in `lr` instead of calling it, so that it returns
+directly to DB48X. If the code calls `Evaluate` normally and the code moves,
+the program stops with the error `Native code moved while running` instead
+of crashing.
+
+The code may modify its own bytes, for example a counter kept after its
+instructions. Since it runs in place, such changes stay in the object, for
+example in the variable that holds it. For data that should be kept between
+runs, a data object stored in a variable is a better choice.
 
 
 ### Calling convention
@@ -175,6 +187,18 @@ or pointer arguments in `r0` and `r1`, and returns `0` in `r0` on success, or
 * `Error(const char *message)` sets an error message.
 * `Interrupted()` returns `1` and sets an error if the user pressed `EXIT`.
   Long loops should call it regularly.
+* `NewData(size_t length)` pushes a data object of the given length, with all
+  bytes zero. Its owner is the name of the library entry the code was loaded
+  from, if any.
+* `DataBytes(level, byte **address, size_t *length)` gives the address and
+  length of the bytes of the data object at a stack level, `1` being the
+  top. The code can read and write them directly. The address is valid until
+  the next call that can create objects or store variables.
+* `ResizeData(level, size_t length)` replaces the data object at a stack
+  level with one of a new length, keeping its owner and its bytes up to that
+  length. New bytes are zero.
+* `ReadFile`, `ReadFileAt` and `WriteFile` accept a data object as well as a
+  text as their buffer.
 
 The pseudo-instruction `rpl Name` calls `Name` through `r9`. The names are also
 predefined symbols holding the offset of each entry in the table, so
@@ -217,3 +241,21 @@ This example computes the square root of level 1 with the floating-point unit:
 out:    add     sp, #8
         pop     {r4, pc}
 ```
+
+
+### Data objects
+
+A data object holds bytes for native code, such as settings, a saved game or
+a buffer, with the name of the library entry whose code created it. On the
+stack, it shows its owner and its size:
+
+```rpl
+Data "Game" 0A1B2C
+@ Expecting Data Game (3 bytes)
+```
+
+It is written as `Data`, the owner as a text, and the bytes in hexadecimal.
+This is how it is saved in state files, and it can be edited like a `Code`
+object. Evaluating it leaves it unchanged on the stack. Data objects are
+created by native code with `NewData`, and kept by storing them in a
+variable.

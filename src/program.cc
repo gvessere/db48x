@@ -42,6 +42,7 @@
 
 
 RECORDER(program, 16, "Program evaluation");
+RECORDER(program_error, 16, "Program evaluation errors");
 
 
 
@@ -234,6 +235,10 @@ object::result program::run_loop(size_t depth)
             halted = --stepping == 0;
         }
     }
+
+    // Native code records are unlinked as it returns: none may outlive it
+    if (outer && native_floor())
+        record(program_error, "Native code still marked running at top level");
 
     return result;
 }

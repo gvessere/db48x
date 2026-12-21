@@ -30,8 +30,14 @@
 // ****************************************************************************
 //
 //   Payload format:
-//     - LEB128 length in bytes
-//     - Raw Thumb machine code, with the entry point at offset 0
+//     - LEB128 length in bytes: the machine code, plus CODE_PADDING
+//     - One byte: where the machine code starts in the padding (0 to 7)
+//     - The machine code, with 7 spare bytes around it
+//
+//   At rest, the code starts right after that byte and the spare bytes
+//   follow it, all zero, so that equal code is bitwise equal. To run it in
+//   place, execute() slides it to the next 8-byte boundary inside the
+//   object, then back once it is done.
 //
 //   Calling convention (AAPCS):
 //     - r0 and r9 point to the native API table (see assembler.h)
@@ -45,6 +51,11 @@
 
 GCP(code);
 
+// Bytes in a code object besides the machine code: where it starts, and room
+// to slide it to an 8-byte boundary
+static const size_t CODE_PADDING = 8;
+
+
 struct code : object
 // ----------------------------------------------------------------------------
 //   A native code object
@@ -54,27 +65,31 @@ struct code : object
     {
         byte_p s = bytes;
         byte  *p = (byte *) payload();
-        p = leb128(p, len);
+        p = leb128(p, len + CODE_PADDING);
+        *p++ = 0;
         while (len--)
             *p++ = *s++;
+        for (size_t i = 1; i < CODE_PADDING; i++)
+            *p++ = 0;
     }
 
     code(id type, size_t len): object(type)
     {
         byte *p = (byte *) payload();
-        p = leb128(p, len);
-        while (len--)
+        p = leb128(p, len + CODE_PADDING);
+        for (size_t i = 0; i < len + CODE_PADDING; i++)
             *p++ = 0;
     }
 
     static size_t required_memory(id i, gcbytes UNUSED bytes, size_t len)
     {
-        return leb128size(i) + leb128size(len) + len;
+        return required_memory(i, len);
     }
 
     static size_t required_memory(id i, size_t len)
     {
-        return leb128size(i) + leb128size(len) + len;
+        return leb128size(i) + leb128size(len + CODE_PADDING)
+            + len + CODE_PADDING;
     }
 
     static code_p make(gcbytes bytes, size_t len)
@@ -90,9 +105,19 @@ struct code : object
         byte_p p = payload();
         size_t l = leb128<size_t>(p);
         if (len)
-            *len = l;
-        return p;
+            *len = l - CODE_PADDING;
+        return p + 1 + *p;
     }
+
+    byte *align() const;
+    // ------------------------------------------------------------------------
+    //   Slide the machine code to an 8-byte boundary, return where it is
+    // ------------------------------------------------------------------------
+
+    void rest() const;
+    // ------------------------------------------------------------------------
+    //   Slide the machine code back to where it is kept when not running
+    // ------------------------------------------------------------------------
 
     result execute() const;
     // ------------------------------------------------------------------------
@@ -105,6 +130,79 @@ public:
     SIZE_DECL(code);
     RENDER_DECL(code);
     EVAL_DECL(code);
+};
+
+
+GCP(data);
+
+struct data : object
+// ----------------------------------------------------------------------------
+//   Bytes kept for native code, with the library entry that created them
+// ----------------------------------------------------------------------------
+//   Payload format:
+//     - LEB128 length of the owner, then the owner's name (may be empty)
+//     - LEB128 length of the bytes, then the bytes
+//   Data objects are made by native code. They are written as `Data`, the
+//   owner as a text and the bytes in hexadecimal, so that they can be saved
+//   in state files and edited like code objects.
+{
+    data(id type, gcutf8 owner, size_t olen, gcbytes bytes, size_t len)
+        : object(type)
+    {
+        utf8   o = owner;
+        byte_p s = bytes;
+        byte  *p = (byte *) payload();
+        p = leb128(p, olen);
+        for (size_t i = 0; i < olen; i++)
+            *p++ = o[i];
+        p = leb128(p, len);
+        for (size_t i = 0; i < len; i++)
+            *p++ = s ? s[i] : 0;
+    }
+
+    static size_t required_memory(id i, gcutf8 UNUSED owner, size_t olen,
+                                  gcbytes UNUSED bytes, size_t len)
+    {
+        return leb128size(i) + leb128size(olen) + olen
+            + leb128size(len) + len;
+    }
+
+    static data_p make(gcutf8 owner, size_t olen, gcbytes bytes, size_t len)
+    {
+        return rt.make<data>(owner, olen, bytes, len);
+    }
+
+    utf8 owner(size_t *len = nullptr) const
+    // ------------------------------------------------------------------------
+    //   Return the name of the library entry that created the data
+    // ------------------------------------------------------------------------
+    {
+        byte_p p = payload();
+        size_t l = leb128<size_t>(p);
+        if (len)
+            *len = l;
+        return p;
+    }
+
+    byte_p bytes(size_t *len = nullptr) const
+    // ------------------------------------------------------------------------
+    //   Return the bytes and their number
+    // ------------------------------------------------------------------------
+    {
+        byte_p p = payload();
+        size_t o = leb128<size_t>(p);
+        p += o;
+        size_t l = leb128<size_t>(p);
+        if (len)
+            *len = l;
+        return p;
+    }
+
+public:
+    OBJECT_DECL(data);
+    PARSE_DECL(data);
+    SIZE_DECL(data);
+    RENDER_DECL(data);
 };
 
 

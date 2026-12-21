@@ -36,6 +36,7 @@
 #include "files.h"
 #include "hwfp.h"
 #include "integer.h"
+#include "library.h"
 #include "parser.h"
 #include "program.h"
 #include "renderer.h"
@@ -161,6 +162,319 @@ EVAL_BODY(code)
         return rt.push(o) ? OK : ERROR;
     return o->execute();
 }
+
+
+byte *code::align() const
+// ----------------------------------------------------------------------------
+//   Slide the machine code to the next 8-byte boundary inside the object
+// ----------------------------------------------------------------------------
+//   The code's literal pools and data assume an 8-byte aligned start.
+//   Objects are byte-aligned and move, so the alignment is fixed here, in
+//   the spare bytes of the object itself, without moving anything else.
+{
+    byte_p p   = payload();
+    size_t len = leb128<size_t>(p) - CODE_PADDING;
+    byte  *pad = (byte *) p;
+    byte  *base = pad + 1;
+    size_t want = (8 - (uintptr_t(base) & 7)) & 7;
+    if (*pad != want)
+    {
+        memmove(base + want, base + *pad, len);
+        *pad = byte(want);
+    }
+    return base + want;
+}
+
+
+void code::rest() const
+// ----------------------------------------------------------------------------
+//   Slide the machine code back right after the pad byte, zero the rest
+// ----------------------------------------------------------------------------
+//   This keeps equal code bitwise equal, for comparisons and checksums.
+{
+    byte_p p   = payload();
+    size_t len = leb128<size_t>(p) - CODE_PADDING;
+    byte  *pad = (byte *) p;
+    byte  *base = pad + 1;
+    if (*pad)
+    {
+        memmove(base, base + *pad, len);
+        *pad = 0;
+    }
+    memset(base + len, 0, CODE_PADDING - 1);
+}
+
+
+
+// ============================================================================
+//
+//   Data object
+//
+// ============================================================================
+
+SIZE_BODY(data)
+// ----------------------------------------------------------------------------
+//   Compute the size of a data object
+// ----------------------------------------------------------------------------
+{
+    size_t len = 0;
+    byte_p p   = o->bytes(&len);
+    return ptrdiff(p + len, o);
+}
+
+
+PARSE_BODY(data)
+// ----------------------------------------------------------------------------
+//   Parse a data object, written as Data "owner" followed by hex bytes
+// ----------------------------------------------------------------------------
+{
+    gcutf8  src = p.source;
+    cstring s   = cstring(utf8(src));
+    size_t  max = p.length;
+    if (max < 6 || strncasecmp(s, "data", 4) != 0 ||
+        (s[4] != ' ' && s[4] != '\t' && s[4] != '\n'))
+        return SKIP;
+
+    size_t i = 5;
+    while (i < max && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n'))
+        i++;
+    if (i >= max || s[i] != '"')
+        return SKIP;
+    size_t ostart = ++i;
+    while (i < max && s[i] != '"')
+        i++;
+    if (i >= max)
+    {
+        rt.unterminated_error().source(utf8(s + ostart - 1), i - ostart + 1);
+        return ERROR;
+    }
+    size_t olen = i++ - ostart;
+
+    while (i < max && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n'))
+        i++;
+    // The bytes are the next word if it is all hexadecimal digits. Anything
+    // else (e.g. DUP) means no bytes, and is parsed as what follows
+    size_t after = i;
+    size_t first = i;
+    while (i < max && hexval(s[i]) >= 0)
+        i++;
+    size_t digits = i - first;
+    if (i < max && (s[i] == '_' || (s[i] >= 'G' && s[i] <= 'Z') ||
+                    (s[i] >= 'g' && s[i] <= 'z')))
+    {
+        i = after;
+        digits = 0;
+    }
+    if (digits % 2)
+    {
+        rt.syntax_error().source(utf8(s + first), digits);
+        return ERROR;
+    }
+
+    gcutf8  owner = utf8(src) + ostart;
+    gcbytes none  = nullptr;
+    data_g  obj   = data::make(owner, olen, none, digits / 2);
+    if (!obj)
+        return ERROR;
+
+    // Allocation may have moved the source
+    s = cstring(utf8(src));
+    byte *d = (byte *) obj->bytes();
+    for (size_t b = 0; b < digits / 2; b++)
+        d[b] = hexval(s[first + 2 * b]) << 4 | hexval(s[first + 2 * b + 1]);
+
+    p.length = i;
+    p.out    = +obj;
+    return OK;
+}
+
+
+RENDER_BODY(data)
+// ----------------------------------------------------------------------------
+//   Render a data object
+// ----------------------------------------------------------------------------
+{
+    size_t olen  = 0;
+    utf8   owner = o->owner(&olen);
+    size_t len   = 0;
+    byte_p bytes = o->bytes(&len);
+    r.put(Settings.CommandDisplayMode(), utf8("Data"));
+    if (r.stack())
+    {
+        if (olen)
+        {
+            r.put(' ');
+            r.put(owner, olen);
+        }
+        r.printf(" (%u bytes)", unsigned(len));
+    }
+    else
+    {
+        r.put(" \"");
+        r.put(owner, olen);
+        r.put('"');
+        if (len)
+        {
+            r.put(' ');
+            for (size_t i = 0; i < len; i++)
+                r.printf("%02X", bytes[i]);
+        }
+    }
+    return r.size();
+}
+
+
+
+// ============================================================================
+//
+//   Native code running
+//
+// ============================================================================
+
+struct native_run
+// ----------------------------------------------------------------------------
+//   A native code object running in place, kept alive
+// ----------------------------------------------------------------------------
+//   Records live on the C stack and form a list, innermost first. Unlinking
+//   happens in the destructor, so no exit from execute() can leave one.
+{
+    native_run(code_p obj, byte_p entry, size_t length);
+    ~native_run();
+
+    byte_p entry() const { return byte_p(+obj) + offset; }
+    bool   moved() const { return entry() != start; }
+    bool   inside(byte_p addr) const
+    {
+        return addr >= start && addr < start + length;
+    }
+
+    code_g      obj;            // The object running (follows its moves)
+    size_t      offset;         // Where the machine code is in it
+    byte_p      start;          // Where the machine code was when called
+    size_t      length;         // Its size
+    native_run *next;           // The code that called this one, if any
+};
+
+static native_run *native_runs = nullptr;
+
+
+native_run::native_run(code_p obj, byte_p entry, size_t length)
+// ----------------------------------------------------------------------------
+//   Link the record of code that starts running
+// ----------------------------------------------------------------------------
+    : obj(obj),
+      offset(entry - byte_p(obj)),
+      start(entry),
+      length(length),
+      next(native_runs)
+{
+    native_runs = this;
+}
+
+
+native_run::~native_run()
+// ----------------------------------------------------------------------------
+//   Unlink it when it returns
+// ----------------------------------------------------------------------------
+{
+    native_runs = next;
+}
+
+
+object_p native_floor()
+// ----------------------------------------------------------------------------
+//   End of the highest native code running, for the garbage collector
+// ----------------------------------------------------------------------------
+{
+    object_p floor = nullptr;
+    for (native_run *run = native_runs; run; run = run->next)
+    {
+        object_p end = run->obj->skip();
+        if (end > floor)
+            floor = end;
+    }
+    return floor;
+}
+
+
+bool native_clone_global(object_p global, size_t size, object_p &cloned)
+// ----------------------------------------------------------------------------
+//   Native code running from a global that is replaced or purged
+// ----------------------------------------------------------------------------
+//   That happens when the code stores into its own variable as a tail call.
+//   Like the stack, the record then refers to a clone of the old value, so
+//   that execute() does not touch whatever moves into its old place.
+{
+    for (native_run *run = native_runs; run; run = run->next)
+    {
+        object_p obj = +run->obj;
+        if (obj >= global && obj < global + size)
+        {
+            if (!cloned)
+            {
+                cloned = rt.clone(global);
+                if (!cloned)
+                    return false;
+            }
+            run->obj = code_p(cloned + (obj - global));
+        }
+    }
+    return true;
+}
+
+
+static bool native_running(code_p obj, native_run *from)
+// ----------------------------------------------------------------------------
+//   Check if an object is running in one of the given records
+// ----------------------------------------------------------------------------
+{
+    for (native_run *run = from; run; run = run->next)
+        if (+run->obj == obj)
+            return true;
+    return false;
+}
+
+
+static uint native_library_index(object_p obj)
+// ----------------------------------------------------------------------------
+//   Index of the library entry an object is the value of, or inside of
+// ----------------------------------------------------------------------------
+{
+    for (size_t i = 0; i < rt.xlibs(); i++)
+    {
+        object_p lib = rt.xlib(i);
+        if (lib && obj >= lib && obj < lib->skip())
+            return uint(i);
+    }
+    return ~0U;
+}
+
+
+static bool native_in_library(object_p obj)
+// ----------------------------------------------------------------------------
+//   Check if an object is the value of a library entry, or inside one
+// ----------------------------------------------------------------------------
+{
+    return native_library_index(obj) != ~0U;
+}
+
+
+// The return address of the API call in progress, to tell a tail call (the
+// native code jumped to the API as its last act, the API returns for it)
+static byte_p native_from = nullptr;
+
+
+static bool native_tail(byte_p from)
+// ----------------------------------------------------------------------------
+//   Check if an API call is a tail call of the innermost native code
+// ----------------------------------------------------------------------------
+{
+    return !native_runs || !native_runs->inside(from);
+}
+
+
+static const char native_moved_message[] =
+    "Native code moved while running";
 
 
 
@@ -343,13 +657,6 @@ static int api_pop_text(char *buffer, size_t *len)
 }
 
 
-// The copy of the innermost native code running, to tell its calls to
-// Evaluate (the code goes on after it) from a tail call (it jumped to
-// Evaluate as its last act, Evaluate returns for it)
-static byte_p native_running_lo = nullptr;
-static byte_p native_running_hi = nullptr;
-
-
 static int evaluate_for_native(const char *source, size_t len, bool tail)
 // ----------------------------------------------------------------------------
 //   Parse and evaluate RPL source code for native code
@@ -388,9 +695,7 @@ static int api_evaluate(const char *source, size_t len)
 //   Parse and evaluate RPL source code, e.g. "DUP *"
 // ----------------------------------------------------------------------------
 {
-    byte_p from = (byte_p) __builtin_return_address(0);
-    bool   tail = from < native_running_lo || from >= native_running_hi;
-    return evaluate_for_native(source, len, tail);
+    return evaluate_for_native(source, len, native_tail(native_from));
 }
 
 
@@ -422,7 +727,7 @@ static int api_interrupted()
 
 static byte *native_bytes_at(uint level, size_t offset, size_t len)
 // ----------------------------------------------------------------------------
-//   Address of bytes in the text at a stack level, checked
+//   Address of bytes in the text or data at a stack level, checked
 // ----------------------------------------------------------------------------
 //   Native code designates its buffers this way, not by address: objects
 //   move when memory is allocated, so the address is only valid until the
@@ -434,19 +739,110 @@ static byte *native_bytes_at(uint level, size_t offset, size_t len)
         return nullptr;
     }
     object_p obj = rt.stack(level - 1);
-    if (!obj || obj->type() != object::ID_text)
+    object::id ty = obj ? obj->type() : object::ID_object;
+    if (ty != object::ID_text && ty != object::ID_data)
     {
         rt.type_error();
         return nullptr;
     }
     size_t size = 0;
-    utf8   data = text_p(obj)->value(&size);
+    byte_p bytes = ty == object::ID_data
+        ? data_p(obj)->bytes(&size)
+        : byte_p(text_p(obj)->value(&size));
     if (offset > size || len > size - offset)
     {
         rt.value_error();
         return nullptr;
     }
-    return (byte *) data + offset;
+    return (byte *) bytes + offset;
+}
+
+
+static data_p native_data_at(uint level)
+// ----------------------------------------------------------------------------
+//   The data object at a stack level, checked
+// ----------------------------------------------------------------------------
+{
+    if (level < 1 || level > rt.depth())
+    {
+        rt.missing_argument_error();
+        return nullptr;
+    }
+    object_p obj = rt.stack(level - 1);
+    if (!obj || obj->type() != object::ID_data)
+    {
+        rt.type_error();
+        return nullptr;
+    }
+    return data_p(obj);
+}
+
+
+static int api_new_data(size_t len)
+// ----------------------------------------------------------------------------
+//   Push a data object of the given size, all zero, owned by the caller
+// ----------------------------------------------------------------------------
+//   The owner is the library entry the innermost native code was loaded
+//   from, if it was loaded from one.
+{
+    gcutf8 owner = nullptr;
+    size_t olen  = 0;
+    xlib_g lib;
+    if (native_runs)
+    {
+        uint idx = native_library_index(+native_runs->obj);
+        if (idx != ~0U)
+        {
+            lib = xlib::make(idx);
+            if (!lib)
+                return 1;
+            owner = lib->name(&olen);
+        }
+    }
+    gcbytes none = nullptr;
+    data_p  d    = data::make(owner, olen, none, len);
+    return d && rt.push(d) ? 0 : 1;
+}
+
+
+static int api_data_bytes(uint32_t level, byte **ptr, size_t *len)
+// ----------------------------------------------------------------------------
+//   Address and size of the bytes of the data object at a stack level
+// ----------------------------------------------------------------------------
+//   The address is valid until the next call that can allocate memory.
+{
+    data_p d = native_data_at(level);
+    if (!d)
+        return 1;
+    size_t size  = 0;
+    byte_p bytes = d->bytes(&size);
+    *ptr = (byte *) bytes;
+    *len = size;
+    return 0;
+}
+
+
+static int api_resize_data(uint32_t level, size_t len)
+// ----------------------------------------------------------------------------
+//   Replace the data object at a stack level with one of another size
+// ----------------------------------------------------------------------------
+//   Bytes are kept up to the new size, and new bytes are zero.
+{
+    data_g d = native_data_at(level);
+    if (!d)
+        return 1;
+    size_t  olen  = 0;
+    gcutf8  owner = d->owner(&olen);
+    size_t  size  = 0;
+    gcbytes none  = nullptr;
+    data_g  r     = data::make(owner, olen, none, len);
+    if (!r)
+        return 1;
+    byte_p from = d->bytes(&size);
+    byte  *to   = (byte *) r->bytes();
+    memcpy(to, from, size < len ? size : len);
+    rt.stack(level - 1, +r);
+    return 0;
 }
 
 
@@ -458,12 +854,22 @@ static bool assemble_at(uint level, size_t offset, size_t len, code_g *out,
 //   Assembly does not allocate objects, so it can use all free memory. The
 //   tables are sized from the source and the output gets the rest. With an
 //   error buffer, the error goes there instead of being raised.
+//   Machine code is much smaller than its source, so if free memory holds
+//   the tables and as much as the source, there is no need to collect
+//   garbage first; if assembly runs out of space anyway, collect and retry.
 {
     byte_p src = native_bytes_at(level, offset, len);
     if (!src)
         return false;
     size_t need = assembler::tables(cstring(src), len) + 64;
-    rt.gc();
+    bool collected = false;
+    if (rt.available() < need + len)
+    {
+        rt.gc();
+        collected = true;
+    }
+
+retry:
     size_t ws = rt.available();
     if (ws < need)
     {
@@ -474,13 +880,20 @@ static bool assemble_at(uint level, size_t offset, size_t len, code_g *out,
     if (!work)
         return false;
 
-    src = native_bytes_at(level, offset, len);  // The collection moved it
+    src = native_bytes_at(level, offset, len);  // A collection moved it
     assembler a(cstring(src), len, work, ws);
     if (!a.assemble())
     {
         rt.free(ws);
         if (a.out_of_space())
         {
+            if (!collected)
+            {
+                record(code, "Assembly out of space, collecting and retrying");
+                rt.gc();
+                collected = true;
+                goto retry;
+            }
             rt.out_of_memory_error();
             return false;
         }
@@ -712,6 +1125,68 @@ static int api_select_new_file(const char *title, const char *dir,
 
 #if defined(FIRMWARE) && defined(__arm__)
 
+// Stack pointer saved while native code runs, to recover from imbalance
+extern "C" { uint32_t db48x_native_sp; }
+
+
+extern "C" __attribute__((naked, noreturn, noinline))
+void db48x_native_abort(int status)
+// ----------------------------------------------------------------------------
+//   Return status from db48x_native_call, without going back to the code
+// ----------------------------------------------------------------------------
+//   Only called from native_guard, once the API function has returned: the
+//   frames skipped are the guard's and the native code's, which hold no C++
+//   objects to destroy.
+{
+    asm volatile(
+        "movw    ip, #:lower16:db48x_native_sp\n"
+        "movt    ip, #:upper16:db48x_native_sp\n"
+        "ldr     sp, [ip]\n"
+        "pop     {r2, r3}\n"
+        "str     r3, [ip]\n"
+        "vmsr    fpscr, r2\n"
+        "vpop    {s16-s31}\n"
+        "pop     {r4-r11, ip, pc}\n");
+}
+
+
+static void native_returning(byte_p from)
+// ----------------------------------------------------------------------------
+//   Never return into native code that moved during an API call
+// ----------------------------------------------------------------------------
+//   Storing a variable moves everything above it, so native code may only
+//   do that as a tail call. If it did otherwise, the code it would return
+//   to is no longer there: stop it with an error instead of crashing.
+{
+    if (native_tail(from) || !native_runs->moved())
+        return;
+    record(code, "Native code moved from %p to %p",
+           native_runs->start, native_runs->entry());
+    rt.error(native_moved_message);
+    db48x_native_abort(1);
+}
+
+
+template <typename F, F f> struct native_guard;
+template <typename ...A, int (*f)(A...)>
+struct native_guard<int (*)(A...), f>
+// ----------------------------------------------------------------------------
+//   Call an API function for native code, checking that it did not move
+// ----------------------------------------------------------------------------
+{
+    static __attribute__((noinline)) int call(A... args)
+    {
+        byte_p from   = (byte_p) __builtin_return_address(0);
+        byte_p saved  = native_from;
+        native_from   = from;
+        int    result = f(args...);
+        native_from   = saved;
+        native_returning(from);
+        return result;
+    }
+};
+#define NATIVE_GUARD(f) uintptr_t(native_guard<decltype(&f), &f>::call)
+
 static const uintptr_t native_api_table[NATIVE_API_COUNT] =
 // ----------------------------------------------------------------------------
 //   The table passed to native code in r0 and r9
@@ -719,32 +1194,31 @@ static const uintptr_t native_api_table[NATIVE_API_COUNT] =
 {
     // Must be in the same order as NATIVE_API in assembler.h
     NATIVE_API_VERSION,
-    uintptr_t(api_depth),
-    uintptr_t(api_push_integer),
-    uintptr_t(api_pop_integer),
-    uintptr_t(api_push_unsigned),
-    uintptr_t(api_push_real),
-    uintptr_t(api_pop_real),
-    uintptr_t(api_push_float),
-    uintptr_t(api_pop_float),
-    uintptr_t(api_push_text),
-    uintptr_t(api_pop_text),
-    uintptr_t(api_evaluate),
-    uintptr_t(api_error),
-    uintptr_t(api_interrupted),
-    uintptr_t(api_read_file),
-    uintptr_t(api_write_file),
-    uintptr_t(api_assemble),
-    uintptr_t(api_select_file),
-    uintptr_t(api_select_new_file),
-    uintptr_t(api_read_file_at),
+    NATIVE_GUARD(api_depth),
+    NATIVE_GUARD(api_push_integer),
+    NATIVE_GUARD(api_pop_integer),
+    NATIVE_GUARD(api_push_unsigned),
+    NATIVE_GUARD(api_push_real),
+    NATIVE_GUARD(api_pop_real),
+    NATIVE_GUARD(api_push_float),
+    NATIVE_GUARD(api_pop_float),
+    NATIVE_GUARD(api_push_text),
+    NATIVE_GUARD(api_pop_text),
+    NATIVE_GUARD(api_evaluate),
+    NATIVE_GUARD(api_error),
+    NATIVE_GUARD(api_interrupted),
+    NATIVE_GUARD(api_read_file),
+    NATIVE_GUARD(api_write_file),
+    NATIVE_GUARD(api_assemble),
+    NATIVE_GUARD(api_select_file),
+    NATIVE_GUARD(api_select_new_file),
+    NATIVE_GUARD(api_read_file_at),
+    NATIVE_GUARD(api_new_data),
+    NATIVE_GUARD(api_data_bytes),
+    NATIVE_GUARD(api_resize_data),
 };
-static_assert(NATIVE_API_ReadFileAt == 19 && NATIVE_API_COUNT == 20,
+static_assert(NATIVE_API_ResizeData == 22 && NATIVE_API_COUNT == 23,
               "Native API table out of sync with assembler.h");
-
-
-// Stack pointer saved while native code runs, to recover from imbalance
-extern "C" { uint32_t db48x_native_sp; }
 
 
 extern "C" __attribute__((naked, noinline))
@@ -787,36 +1261,56 @@ int db48x_native_call(const uintptr_t *api, const void *entry)
 
 object::result code::execute() const
 // ----------------------------------------------------------------------------
-//   Run the machine code
+//   Run the machine code in place
 // ----------------------------------------------------------------------------
+//   Global objects are never moved by garbage collection, and collections
+//   keep native code running among the temporaries in place (see
+//   native_floor). Storing or purging a variable moves both, so native
+//   code must only do that as its very last action (tail call).
 {
-    size_t len  = 0;
-    byte_p data = this->data(&len);
+    size_t len = 0;
+    data(&len);
     record(code, "Executing %u bytes of native code", len);
     if (!len)
         return OK;
 
-#if defined(FIRMWARE) && defined(__arm__)
-    // Run from a copy in RPL memory, so that the C heap stays free for the
-    // stack of the native code. Collect garbage first, then make the copy
-    // the last temporary: new objects (Push*, Evaluate, RCL) go after it
-    // and do not move it. Storing or purging a variable moves it, so native
-    // code must only do that as its very last action (tail call), and so
-    // can a garbage collection if RPL memory runs out while it runs.
+#if (defined(FIRMWARE) && defined(__arm__)) ||                          \
+    (defined(SIMULATOR) && defined(NATIVE_UNICORN))
     code_g self = this;
-    rt.gc();
-    code_g copy = rt.make<code>(ID_code, len + 8);
-    if (!copy)
-        return ERROR;
-    byte  *buffer = (byte *) copy->data();
-    data = self->data(&len);
-    byte *entry = (byte *) ((uintptr_t(buffer) + 7) & ~uintptr_t(7));
-    memcpy(entry, data, len);
-    asm volatile("dsb\n\tisb" ::: "memory");
 
-    save<byte_p> lo(native_running_lo, entry);
-    save<byte_p> hi(native_running_hi, entry + len);
-    int status = db48x_native_call(native_api_table, entry);
+    // Code that is not in RPL memory (read-only) runs from a copy
+    if (!rt.in_globals(this) && !rt.in_temporaries(this))
+    {
+        gcbytes bytes = data();
+        self = code::make(bytes, len);
+        if (!self)
+            return ERROR;
+    }
+
+    // Library code can run for long: collect first, so that little garbage
+    // stays below it while it runs
+    if (rt.in_temporaries(+self) && native_in_library(+self))
+        rt.gc();
+
+    byte *entry = self->align();
+#if defined(FIRMWARE)
+    asm volatile("dsb\n\tisb" ::: "memory");
+#endif // FIRMWARE
+
+    int status = 0;
+    {
+        native_run run(+self, entry, len);
+#if defined(FIRMWARE) && defined(__arm__)
+        status = db48x_native_call(native_api_table, entry);
+#else // SIMULATOR
+        status = native_sim_call(entry, len);
+#endif // FIRMWARE
+        // The record follows the object, even into a clone if the code
+        // replaced its own variable as a tail call
+        if (!native_running(+run.obj, run.next))
+            run.obj->rest();
+        self = run.obj;
+    }
 
     record(code, "Native code returned %d", status);
     if (status)
@@ -830,8 +1324,6 @@ object::result code::execute() const
         return ERROR;
     }
     return rt.error() ? ERROR : OK;
-#elif defined(SIMULATOR) && defined(NATIVE_UNICORN)
-    return native_sim_execute(this, data, len);
 #else
     // Keep the API functions referenced on platforms that cannot run them
     static const void *const api[] UNUSED =
@@ -845,12 +1337,15 @@ object::result code::execute() const
         (void *) api_interrupted, (void *) api_read_file,
         (void *) api_write_file, (void *) api_assemble,
         (void *) api_select_file, (void *) api_select_new_file,
-        (void *) api_read_file_at,
+        (void *) api_read_file_at, (void *) api_new_data,
+        (void *) api_data_bytes, (void *) api_resize_data,
     };
-    (void) data;
+    (void) native_running;
+    (void) native_in_library;
+    (void) native_moved_message;
     rt.native_code_error();
     return ERROR;
-#endif // FIRMWARE && __arm__
+#endif
 }
 
 

@@ -351,6 +351,8 @@ retry:
                     r = DoUntil::do_parse(p);
                     if (r == SKIP)
                         r = directory::do_parse(p);
+                    if (r == SKIP)
+                        r = data::do_parse(p);
                     break;
                 case 'f':
                     r = ForNext::do_parse(p);
