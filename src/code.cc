@@ -186,26 +186,6 @@ byte *code::align() const
 }
 
 
-void code::rest() const
-// ----------------------------------------------------------------------------
-//   Slide the machine code back right after the pad byte, zero the rest
-// ----------------------------------------------------------------------------
-//   This keeps equal code bitwise equal, for comparisons and checksums.
-{
-    byte_p p   = payload();
-    size_t len = leb128<size_t>(p) - CODE_PADDING;
-    byte  *pad = (byte *) p;
-    byte  *base = pad + 1;
-    if (*pad)
-    {
-        memmove(base, base + *pad, len);
-        *pad = 0;
-    }
-    memset(base + len, 0, CODE_PADDING - 1);
-}
-
-
-
 // ============================================================================
 //
 //   Data object
@@ -420,18 +400,6 @@ bool native_clone_global(object_p global, size_t size, object_p &cloned)
         }
     }
     return true;
-}
-
-
-static bool native_running(code_p obj, native_run *from)
-// ----------------------------------------------------------------------------
-//   Check if an object is running in one of the given records
-// ----------------------------------------------------------------------------
-{
-    for (native_run *run = from; run; run = run->next)
-        if (+run->obj == obj)
-            return true;
-    return false;
 }
 
 
@@ -1305,11 +1273,6 @@ object::result code::execute() const
 #else // SIMULATOR
         status = native_sim_call(entry, len);
 #endif // FIRMWARE
-        // The record follows the object, even into a clone if the code
-        // replaced its own variable as a tail call
-        if (!native_running(+run.obj, run.next))
-            run.obj->rest();
-        self = run.obj;
     }
 
     record(code, "Native code returned %d", status);
@@ -1340,7 +1303,6 @@ object::result code::execute() const
         (void *) api_read_file_at, (void *) api_new_data,
         (void *) api_data_bytes, (void *) api_resize_data,
     };
-    (void) native_running;
     (void) native_in_library;
     (void) native_moved_message;
     rt.native_code_error();

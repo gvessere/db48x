@@ -408,12 +408,7 @@ object::result comparison::is_same(bool names)
     }
 
     if (xt == yt)
-    {
-        size_t xs = x->size();
-        size_t ys = y->size();
-        if (xs == ys)
-            same = memcmp(x, y, xs) == 0;
-    }
+        same = x->compare_to(y) == 0;   // Bitwise, except for code objects
     rt.drop(2);
     id type = same ? ID_True : ID_False;
     if (rt.push(command::static_object(type)))

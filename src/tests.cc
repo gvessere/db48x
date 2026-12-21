@@ -8423,7 +8423,7 @@ void tests::native_code()
         .test(CLEAR, "\"push {r4, lr}; mov r0, pc; and r0, r0, #7; "
               "rpl PushInteger; pop {r4, pc}\" ASM EVAL", ENTER)
         .expect("6");
-    step("Code in a variable runs in place and is unchanged afterwards")
+    step("Code that ran in place still compares equal to the same code")
         .test(CLEAR, "\"push {r4, lr}; mov r0, pc; and r0, r0, #7; "
               "rpl PushInteger; pop {r4, pc}\" ASM 'NatA' STO "
               "NatA 'NatA' RCL "
@@ -8434,6 +8434,11 @@ void tests::native_code()
         .expect("6")
         .test(CLEAR, "'NatA' PURGE", ENTER)
         .noerror();
+    step("Code objects compare by their machine code only")
+        .test(CLEAR, "Code 2A207047 Code 2A207047 ==", ENTER)
+        .expect("True")
+        .test(CLEAR, "Code 2A207047 Code 2B207047 SAME", ENTER)
+        .expect("False");
     step("Garbage collection keeps running code in place")
         .test(CLEAR, "{ 1 2 3 4 5 6 7 8 } DROP "
               "\"push {r4, lr}; adr r0, gc; movs r1, #14; rpl Evaluate; "

@@ -1869,6 +1869,8 @@ int object::compare_to(object_p other) const
     id oty = other->type();
     if (ty != oty)
         return ty > oty ? -1 : 1;
+    if (ty == ID_code)
+        return code_p(this)->compare(code_p(other));
     size_t sz = size();
     size_t osz = other->size();
     size_t ssz = sz < osz ? sz : osz;

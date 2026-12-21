@@ -34,10 +34,10 @@
 //     - One byte: where the machine code starts in the padding (0 to 7)
 //     - The machine code, with 7 spare bytes around it
 //
-//   At rest, the code starts right after that byte and the spare bytes
-//   follow it, all zero, so that equal code is bitwise equal. To run it in
-//   place, execute() slides it to the next 8-byte boundary inside the
-//   object, then back once it is done.
+//   A new object has the code right after that byte. To run it in place,
+//   execute() slides it to the next 8-byte boundary inside the object, and
+//   leaves it there. Two code objects are equal if their machine code is,
+//   wherever it sits in them (see compare).
 //
 //   Calling convention (AAPCS):
 //     - r0 and r9 point to the native API table (see assembler.h)
@@ -114,10 +114,20 @@ struct code : object
     //   Slide the machine code to an 8-byte boundary, return where it is
     // ------------------------------------------------------------------------
 
-    void rest() const;
+    int compare(const code *other) const
     // ------------------------------------------------------------------------
-    //   Slide the machine code back to where it is kept when not running
+    //   Compare the machine code of two code objects, ignoring padding
     // ------------------------------------------------------------------------
+    {
+        size_t len  = 0;
+        size_t olen = 0;
+        byte_p d    = data(&len);
+        byte_p od   = other->data(&olen);
+        size_t n    = len < olen ? len : olen;
+        if (int diff = memcmp(d, od, n))
+            return diff;
+        return len < olen ? -1 : len > olen ? 1 : 0;
+    }
 
     result execute() const;
     // ------------------------------------------------------------------------
