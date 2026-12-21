@@ -133,8 +133,10 @@ RENDER_BODY(code)
 //   Render a code object
 // ----------------------------------------------------------------------------
 {
-    size_t len  = 0;
-    byte_p data = o->data(&len);
+    // Rendering can allocate and collect garbage, which moves the object:
+    // its bytes are read through a GC-safe pointer, one at a time
+    size_t  len  = 0;
+    gcbytes data = o->data(&len);
     r.put(Settings.CommandDisplayMode(), utf8("Code"));
     if (r.stack())
     {
@@ -144,7 +146,7 @@ RENDER_BODY(code)
     {
         r.put(' ');
         for (size_t i = 0; i < len; i++)
-            r.printf("%02X", data[i]);
+            r.printf("%02X", (+data)[i]);
     }
     return r.size();
 }
@@ -274,30 +276,35 @@ RENDER_BODY(data)
 //   Render a data object
 // ----------------------------------------------------------------------------
 {
-    size_t olen  = 0;
-    utf8   owner = o->owner(&olen);
-    size_t len   = 0;
-    byte_p bytes = o->bytes(&len);
+    // Rendering can allocate and collect garbage, which moves the object:
+    // the owner and the bytes are read through GC-safe pointers, one byte
+    // at a time
+    size_t  olen  = 0;
+    gcutf8  owner = o->owner(&olen);
+    size_t  len   = 0;
+    gcbytes bytes = o->bytes(&len);
     r.put(Settings.CommandDisplayMode(), utf8("Data"));
     if (r.stack())
     {
         if (olen)
         {
             r.put(' ');
-            r.put(owner, olen);
+            for (size_t i = 0; i < olen; i++)
+                r.put(char((+owner)[i]));
         }
         r.printf(" (%u bytes)", unsigned(len));
     }
     else
     {
         r.put(" \"");
-        r.put(owner, olen);
+        for (size_t i = 0; i < olen; i++)
+            r.put(char((+owner)[i]));
         r.put('"');
         if (len)
         {
             r.put(' ');
             for (size_t i = 0; i < len; i++)
-                r.printf("%02X", bytes[i]);
+                r.printf("%02X", (+bytes)[i]);
         }
     }
     return r.size();
